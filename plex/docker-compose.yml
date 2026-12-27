@@ -13,10 +13,8 @@ services:
       - /dev/nvidiactl:/dev/nvidiactl
       - /dev/nvidia-uvm:/dev/nvidia-uvm
       - /dev/nvidia-uvm-tools:/dev/nvidia-uvm-tools
-    environment:
-      - VERSION=docker
-      - PLEX_CLAIM=${PLEX_CLAIM}
-      - NVIDIA_VISIBLE_DEVICES=ALL
+    env_file:
+      - .env
     runtime: nvidia
     volumes:
       - app:/config
