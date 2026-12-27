@@ -1,0 +1,15 @@
+name: Trigger Pantry sync
+on:
+  push:
+    branches: [main]
+    paths: ['**.yml', '**.yaml']
+permissions: {}
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    environment: pantry-sync
+    steps:
+      - name: Start the Pantry workflow
+        env:
+          GH_TOKEN: ${{ secrets.PANTRY_TRIGGER_TOKEN }}
+        run: gh api -X POST repos/trentnbauer/Pantry/actions/workflows/pull-compose.yml/dispatches -f ref=main
