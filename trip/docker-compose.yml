@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/trentnbauer/trip:0.97.0
+    image: ghcr.io/trentnbauer/trip:0.97.0@sha256:380bf4a31b43978ce959ec3f66c98a9e19c552418439c13cc37d474fe32798df
     init: true
     restart: unless-stopped
     stop_grace_period: 15s
@@ -34,7 +34,7 @@ services:
       - crowdsec-logs:/crowdsec-logs
 
   crowdsec:
-    image: crowdsecurity/crowdsec:v1.8.3
+    image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
     restart: unless-stopped
     env_file:
       - path: stack.env

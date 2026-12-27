@@ -1,6 +1,6 @@
 services:
   ordarr:
-    image: ghcr.io/trentnbauer/ordarr:0.14.4
+    image: ghcr.io/trentnbauer/ordarr:0.14.4@sha256:18c19e4452d7ab286b1d688bd4b7ae27312793690b546cebbfc017adf8e66477
     ports:
       - ${WEBPORT:-8080}:8080
     environment:
