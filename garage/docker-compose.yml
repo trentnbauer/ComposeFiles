@@ -1,0 +1,56 @@
+services:
+  app:
+    image: ghcr.io/trentnbauer/garage:0.186.0
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      DATA_DIR: /data
+      CROWDSEC_LAPI_URL: http://crowdsec:8080
+      CROWDSEC_LOG_AUTH: "true"
+      GARAGE_CROWDSEC_LOG_DIR: /crowdsec-logs
+    ports:
+      - 4000:3000
+    volumes:
+      - garage-data:/data
+      - garage-backups:/backups
+      - crowdsec-logs:/crowdsec-logs
+    env_file:
+      - path: ./stack.env
+        required: false
+
+  crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.3
+    restart: unless-stopped
+    ports:
+      - 18080:8080
+      - 16060:6060
+    # Garage puts start.sh in the shared volume. It installs Garage's files, makes Garage a machine login, then starts CrowdSec.
+    entrypoint: ["/bin/bash", "/var/log/garage/config/start.sh"]
+    # CrowdSec only reads a log file that exists when it starts; Garage creates it.
+    depends_on:
+      app:
+        condition: service_healthy
+    volumes:
+      - crowdsec-config:/etc/crowdsec
+      - crowdsec-data:/var/lib/crowdsec/data
+      - crowdsec-logs:/var/log/garage
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    environment:
+      DISABLE_LOCAL_API: "false"
+      CUSTOM_HOSTNAME: "Garage"
+      METRICS_PORT: "6060"
+    env_file:
+      - path: ./stack.env
+        required: false
+
+volumes:
+  garage-data:
+  garage-backups:
+  crowdsec-logs:
+  crowdsec-config:
+  crowdsec-data:

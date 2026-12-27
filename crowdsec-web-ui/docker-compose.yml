@@ -1,0 +1,31 @@
+version: "3.8"
+
+services:
+  app:
+    image: ghcr.io/theduffman85/crowdsec-web-ui:2026.12.13
+    restart: unless-stopped
+    env_file:
+      - stack.env
+    ports:
+      - ${WEBUI:-3000}:3000
+    volumes:
+      - data:/app/data
+      - secrets:/run/secrets
+    labels:
+      - autoheal=true
+      - dockflare.enable=true
+      - dockflare.0.hostname=crowdsec.trentbauer.com
+      - dockflare.0.service=http://localhost:${WEBUI:-3000}
+      - dockflare.0.access.policy=tld_default
+      #- dockflare.0.tunnel.name="Crowdsec Web UI"
+      - dockflare.0.zonename=trentbauer.com
+      - dockflare.0.no_tls_verify=false
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  data:
+  secrets:

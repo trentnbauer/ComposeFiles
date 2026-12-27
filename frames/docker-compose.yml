@@ -1,0 +1,65 @@
+services:
+  app:
+    image: ghcr.io/trentnbauer/frames:5.1.9
+    init: true
+    restart: unless-stopped
+    ports:
+      - ${PORT:-3000}:3000
+    environment:
+      BACKUP_DIR: /backups
+    volumes:
+      - library:/library
+      - data:/data
+      - backups:/backups
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - stack.env
+
+  crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.3
+    restart: unless-stopped
+    ports:
+      - 18080:8080   # LAPI (crowdsec-web-ui)
+      - 16060:6060   # metrics (crowdsec-web-ui)
+    depends_on:
+      app:
+        condition: service_started
+    volumes:
+      - crowdsec-config:/etc/crowdsec
+      - crowdsec-data:/var/lib/crowdsec/data
+      # Frames' access log goes to stdout, so CrowdSec reads it through the Docker API.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    # Writes the Docker log source, then starts CrowdSec as normal.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /etc/crowdsec/acquis.d
+        printf 'source: docker\ncontainer_name_regexp:\n  - .*frames.*app.*\nlabels:\n  type: nginx\n' > /etc/crowdsec/acquis.d/frames.yaml
+        exec /bin/bash /docker_start.sh
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    environment:
+      DISABLE_LOCAL_API: "false"
+      CUSTOM_HOSTNAME: "Frames"
+      METRICS_PORT: "6060"
+      COLLECTIONS: crowdsecurity/nginx
+    env_file:
+      - path: ./stack.env
+        required: false
+
+volumes:
+  data:
+  library:
+  backups:
+  crowdsec-config:
+  crowdsec-data:

@@ -1,0 +1,73 @@
+services:
+  app:
+    image: ghcr.io/trentnbauer/trip:0.96.0
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 15s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      # Reachable from other devices on your network. Sign-in is on unless AUTH_DISABLE=true.
+      - ${TRIP_PORT:-3000}:3000
+    environment:
+      # Backups are made by the app on its own schedule (BACKUP_INTERVAL_HOURS). To keep them in a folder on
+      # this machine, replace "backups:/backups" below with a path such as "./backups:/backups".
+      BACKUP_DIR: /backups
+      # Routing, location search, places and weather are set in Admin settings → Maps & places.
+      CROWDSEC_LAPI_URL: http://crowdsec:8080
+      CROWDSEC_LOG_FILE: /crowdsec-logs/auth.log
+      CROWDSEC_MACHINE_FILE: /crowdsec-logs/machine.json
+    env_file:
+      - path: stack.env
+        required: false
+    # Same check as the image's, so it holds whatever image TRIP_VER points at.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    volumes:
+      - data:/data
+      - backups:/backups
+      - crowdsec-logs:/crowdsec-logs
+
+  crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.3
+    restart: unless-stopped
+    env_file:
+      - path: stack.env
+        required: false
+    ports:
+      - 18081:8080
+      - 16061:6060
+    # Trip puts its CrowdSec files in the shared volume at start. start.sh installs them, makes Trip a machine login, then starts CrowdSec.
+    entrypoint: ["/bin/bash", "/var/log/trip/config/start.sh"]
+    # Trip creates the log file when it starts. CrowdSec only reads a file that exists when it starts, so it waits for Trip.
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      DISABLE_LOCAL_API: "false"
+      CUSTOM_HOSTNAME: "Trip"
+
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    volumes:
+      - crowdsec-config:/etc/crowdsec
+      - crowdsec-data:/var/lib/crowdsec/data
+      # Trip's auth log, and the files that tell CrowdSec how to read it (Trip puts them in config/ at start).
+      - crowdsec-logs:/var/log/trip
+
+volumes:
+  data:
+  backups:
+  crowdsec-config:
+  crowdsec-data:
+  crowdsec-logs:
