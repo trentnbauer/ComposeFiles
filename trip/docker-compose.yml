@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/trentnbauer/trip:0.98.0@sha256:7d8b8989547638c3e4a9f6c73f58c2ac65229e4fb7d63481f30ee9a0d6e91e50
+    image: ghcr.io/trentnbauer/trip:0.99.0@sha256:fe9eb62f11fa830a7c713380c3a2913c0ec9abe12f7fd8694f9bdbb7f1d9cdce
     init: true
     restart: unless-stopped
     stop_grace_period: 15s
