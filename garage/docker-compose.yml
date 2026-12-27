@@ -1,3 +1,5 @@
+# Sync Test
+
 services:
   app:
     image: ghcr.io/trentnbauer/garage:0.186.0
