@@ -5,7 +5,8 @@
 
 - Install on a host: `./install.sh https://<portainer-server>:9443`
 - Run now: `host-maintenance`
-- Logs: `journalctl -u host-maintenance`
+- Logs: `journalctl -u host-maintenance` (Synology: `/var/log/host-maintenance.log`)
+- A DSM update can reset `/etc/crontab` on Synology: rerun `install.sh` if the job disappears.
 - Add a task: write a function in `run.sh`, add its name to the list in `main()`.
 
 Current tasks: keep the Portainer edge agent on the same version as the server.

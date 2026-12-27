@@ -25,6 +25,10 @@ update_portainer_agent() {
   while IFS= read -r bind; do
     if [ -n "$bind" ]; then args+=(-v "$bind"); fi
   done < <(docker inspect -f '{{range .HostConfig.Binds}}{{println .}}{{end}}' "$c")
+  local opt
+  while IFS= read -r opt; do
+    if [ -n "$opt" ]; then args+=(--security-opt "$opt"); fi
+  done < <(docker inspect -f '{{range .HostConfig.SecurityOpt}}{{println .}}{{end}}' "$c")
   net=$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$c")
   if [ "$net" != default ] && [ "$net" != bridge ]; then args+=(--network "$net"); fi
 
@@ -42,6 +46,7 @@ update_portainer_agent() {
     echo "agent updated to $version"
   else
     rm -f "$envfile"
+    docker logs --tail 20 "$c" >&2 || true
     docker rm -f "$c" >/dev/null 2>&1 || true
     docker rename "${c}_old" "$c"
     docker start "$c" >/dev/null

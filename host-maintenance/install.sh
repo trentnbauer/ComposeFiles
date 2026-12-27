@@ -16,7 +16,11 @@ RUNNER
 chmod 755 /usr/local/sbin/host-maintenance
 
 if [ -d /usr/syno ]; then
-  echo "Synology: add a daily Task Scheduler job as root running: /usr/local/sbin/host-maintenance"
+  # DSM has no systemd timers or crontab command; fields in /etc/crontab must be tab separated.
+  if ! grep -q host-maintenance /etc/crontab; then
+    printf '30\t0\t*\t*\t*\troot\t/usr/local/sbin/host-maintenance >/var/log/host-maintenance.log 2>&1\n' >> /etc/crontab
+  fi
+  /usr/syno/bin/synosystemctl restart crond
   exit 0
 fi
 
