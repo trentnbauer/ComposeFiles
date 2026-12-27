@@ -15,8 +15,7 @@ services:
       - garage-backups:/backups
       - crowdsec-logs:/crowdsec-logs
     env_file:
-      - path: ./stack.env
-        required: false
+      - .env
 
   crowdsec:
     image: crowdsecurity/crowdsec:v1.8.3
