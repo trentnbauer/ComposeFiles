@@ -14,11 +14,11 @@ services:
     labels:
       - autoheal=true
       - dockflare.enable=true
-      - dockflare.0.hostname=crowdsec.${DOMAIN}
+      - dockflare.0.hostname=crowdsec.${DOMAIN:?add DOMAIN to .env}
       - dockflare.0.service=http://localhost:${WEBUI:-3000}
       - dockflare.0.access.policy=tld_default
       #- dockflare.0.tunnel.name="Crowdsec Web UI"
-      - dockflare.0.zonename=trentbauer.com
+      - dockflare.0.zonename=${DOMAIN:?add DOMAIN to .env}
       - dockflare.0.no_tls_verify=false
     logging:
       driver: json-file
