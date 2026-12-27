@@ -10,6 +10,7 @@ case "$*" in
   *"{{.Image}}"*) echo "$CURRENT" ;;
   "image inspect"*) echo new ;;
   *Binds*) printf '/a:/b\n/:/host\n\n' ;;
+  *SecurityOpt*) printf 'apparmor=unconfined\n\n' ;;
   *NetworkMode*) echo bridge ;;
   *Config.Env*) printf 'EDGE=1\nEDGE_KEY=k\nPATH=/x\n' ;;
   *State.Running*) echo "$STATE" ;;
@@ -21,6 +22,6 @@ run() { : > "$dir/log"; env PATH="$dir:$PATH" LOG="$dir/log" CURRENT="$1" STATE=
 has() { grep -qF -- "$1" "$dir/log"; }
 
 run new "true 0"; if has "stop portainer_edge_agent"; then exit 1; fi
-run old "true 0"; has "-v /a:/b -v /:/host --env-file"; has "portainer/agent:2.45.6"; has "rm portainer_edge_agent_old"
+run old "true 0"; has "-v /a:/b -v /:/host --security-opt apparmor=unconfined --env-file"; has "portainer/agent:2.45.6"; has "rm portainer_edge_agent_old"
 if run old "false 0"; then exit 1; fi; has "rename portainer_edge_agent_old portainer_edge_agent"; has "start portainer_edge_agent"
 echo OK
