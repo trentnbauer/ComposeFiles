@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/trentnbauer/frames:5.1.11
+    image: ghcr.io/trentnbauer/frames:5.1.11@sha256:f314dfee1093accf1d948655ac21e30f9a9478bf7f5c9ebb44a0b3d7cee6dd0a
     init: true
     restart: unless-stopped
     ports:
@@ -21,7 +21,7 @@ services:
       - .env
 
   crowdsec:
-    image: crowdsecurity/crowdsec:v1.8.3
+    image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
     restart: unless-stopped
     ports:
       - 18080:8080   # LAPI (crowdsec-web-ui)
