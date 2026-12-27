@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/trentnbauer/frames:5.1.10
+    image: ghcr.io/trentnbauer/frames:5.1.11
     init: true
     restart: unless-stopped
     ports:
