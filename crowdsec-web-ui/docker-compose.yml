@@ -5,7 +5,7 @@ services:
     image: ghcr.io/theduffman85/crowdsec-web-ui:2026.12.13
     restart: unless-stopped
     env_file:
-      - stack.env
+      - .env
     ports:
       - ${WEBUI:-3000}:3000
     volumes:
@@ -14,7 +14,7 @@ services:
     labels:
       - autoheal=true
       - dockflare.enable=true
-      - dockflare.0.hostname=crowdsec.trentbauer.com
+      - dockflare.0.hostname=crowdsec.${DOMAIN}
       - dockflare.0.service=http://localhost:${WEBUI:-3000}
       - dockflare.0.access.policy=tld_default
       #- dockflare.0.tunnel.name="Crowdsec Web UI"
