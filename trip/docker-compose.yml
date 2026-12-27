@@ -1,4 +1,3 @@
-# Source: https://github.com/trentnbauer/ComposeFiles
 services:
   app:
     image: ghcr.io/trentnbauer/trip:0.96.0
