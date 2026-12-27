@@ -1,0 +1,48 @@
+version: '2.3'
+services:
+  app:
+    image: ghcr.io/linuxserver/plex:1.43.6@sha256:67a0607a3f48c68bc88d6be7973b23cda4ee83abea72b62e9a234c9e14d6b0df
+    deploy:
+      resources:
+        limits:
+          cpus: ${CPULIMIT:-1}
+    network_mode: host
+    devices:
+      - /dev/dri:/dev/dri
+      - /dev/nvidia0:/dev/nvidia0
+      - /dev/nvidiactl:/dev/nvidiactl
+      - /dev/nvidia-uvm:/dev/nvidia-uvm
+      - /dev/nvidia-uvm-tools:/dev/nvidia-uvm-tools
+    environment:
+      - VERSION=docker
+      - PLEX_CLAIM=${PLEX_CLAIM}
+      - NVIDIA_VISIBLE_DEVICES=ALL
+    runtime: nvidia
+    volumes:
+      - app:/config
+      - media:/nfs/Media
+      - /dev/shm:/dev/shm
+    restart: unless-stopped
+    healthcheck:
+      test: curl --connect-timeout 15 --silent --show-error --fail http://localhost:32400/identity
+      interval: 1m
+      timeout: 50s
+      retries: 3
+      start_period: 30s
+    labels:
+      - autoheal=true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "25m"
+        max-file: "3"
+volumes:
+  config:
+  app:
+  media:
+    driver_opts:
+      type: nfs 
+      o: $STORAGE,nfsvers=4
+      device: :$MEDIA
+
+
