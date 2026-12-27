@@ -20,8 +20,7 @@ services:
       CROWDSEC_LOG_FILE: /crowdsec-logs/auth.log
       CROWDSEC_MACHINE_FILE: /crowdsec-logs/machine.json
     env_file:
-      - path: stack.env
-        required: false
+      - .env
     # Same check as the image's, so it holds whatever image TRIP_VER points at.
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
