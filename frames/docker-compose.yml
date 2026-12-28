@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/trentnbauer/frames:5.2.2@sha256:f107ba4202bae67aa81ad6dbf60762570b1b51185199254d89bcba15af64abcc
+    image: ghcr.io/trentnbauer/frames:6.0.0@sha256:12da917f904bebc73b6e72607f233e4f23706b9b93f35c6ca4586952f9f90bca
     init: true
     restart: unless-stopped
     ports:
