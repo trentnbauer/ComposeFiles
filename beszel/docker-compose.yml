@@ -1,0 +1,31 @@
+version: '3.8'
+services:
+  app:
+    image: ghcr.io/henrygd/beszel/beszel:0.21.2@sha256:b0be90bd4aee2993fde763032a5098ce4386fba43cfe5031ec017b8d9e8c97a2
+    restart: unless-stopped
+    ports:
+      - ${PORT:-8090}:8090
+    volumes:
+      - data:/beszel_data
+      - ./beszel_socket:/beszel_socket
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    env_file:
+      - .env
+    healthcheck:
+      test: ['CMD', '/beszel', 'health', '--url', 'http://localhost:8090']
+      start_period: 30s
+      interval: 120s
+    labels:
+      - autoheal=true
+      - dfgeneric.enable=${CFTUNNEL:-true}
+      - dfgeneric.0.hostname=${CFSUBDOMAIN}${CFDOMAIN}
+      - dfgeneric.0.service=http://${HOSTNAME:-localhost}:${PORT:-8090}
+      - dfgeneric.0.access.policy=${CFPOLICY:-default_tld}
+      - dfgeneric.0.zonename=${CFDOMAIN}
+      - dfgeneric.0.path=${CFURLPATH:-}
+volumes:
+  data:
