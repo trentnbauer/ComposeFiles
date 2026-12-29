@@ -18,8 +18,8 @@ services:
     image: alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
     mem_limit: 128m
     environment:
-      HONEYPOT: ${HONEYPOT_IP:-192.168.2.128}
-      PULL_FROM: ${PULL_FROM_IP:-10.0.0.26}   # this host's address, the only one the key works from
+      HONEYPOT: ${HONEYPOT_IP:?add it to .env}
+      PULL_FROM: ${PULL_FROM_IP:?add it to .env}   # this host's address, the only one the key works from
     volumes:
       - ssh:/ssh   # private key and the honeypot's host key
       - logs:/logs
