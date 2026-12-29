@@ -59,18 +59,35 @@ services:
       INIT_HOST: ${WG_HOST:?}
       INIT_PORT: ${WG_PORT:-51820}
       INIT_ALLOWED_IPS: 10.42.42.2/32
-    # Drops everything from VPN users except KMS, whatever their own config or the UI says. If the rules fail, the VPN does not start.
+      # Lets failed logins through Cloudflare show the visitor's address, for CrowdSec. DockFlare connects from a private address.
+      TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+    # iptables: drops everything from VPN users except KMS, whatever their own config or the UI says. If the rules fail, the VPN does not start.
+    # cf.cjs: uses Cloudflare's own visitor address, as X-Forwarded-For can be faked.
+    # The loop: prints the log as normal, and copies failed logins to a file for CrowdSec.
     command:
       - /bin/sh
       - -ec
       - |
         iptables -t mangle -A PREROUTING -i wg0 -d 10.42.42.2 -p tcp --dport 1688 -j ACCEPT
         iptables -t mangle -A PREROUTING -i wg0 -j DROP
-        exec /usr/bin/dumb-init node server/index.mjs
+        cat > /tmp/cf.cjs <<'EOF'
+        const { Server } = require('http'), emit = Server.prototype.emit;
+        Server.prototype.emit = function (type, req, ...rest) {
+          const ip = type === 'request' && req.headers['cf-connecting-ip'];
+          if (ip) req.headers['x-forwarded-for'] = ip;
+          return emit.call(this, type, req, ...rest);
+        };
+        EOF
+        : > /logs/auth.log
+        exec /usr/bin/dumb-init sh -c 'node -r /tmp/cf.cjs server/index.mjs 2>&1 | while IFS= read -r line; do
+          printf "%s\n" "$$line"
+          case "$$line" in "Security failure:"*) printf "%s\n" "$$line" >> /logs/auth.log;; esac
+        done'
     networks:
       - vpn
     volumes:
       - wireguard:/etc/wireguard
+      - wireguard-logs:/logs
       - /lib/modules:/lib/modules:ro
     ports:
       - ${WG_PORT:-51820}:${WG_PORT:-51820}/udp
@@ -95,9 +112,92 @@ services:
       - dfgeneric.0.access.policy=${CFPOLICY:-default_tld}
       - dfgeneric.0.zonename=${WG_DOMAIN}
 
+  # Watches the WireGuard UI for password, 2FA and one-time link guessing. It only alerts, as there is no bouncer in this stack.
+  crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
+    restart: unless-stopped
+    # WireGuard creates the log file when it starts. CrowdSec only reads a file that exists when it starts.
+    depends_on:
+      - wireguard
+    ports:
+      - 18086:8080   # LAPI (crowdsec-web-ui)
+      - 16066:6060   # metrics (crowdsec-web-ui)
+    volumes:
+      - crowdsec-config:/etc/crowdsec
+      - crowdsec-data:/var/lib/crowdsec/data
+      - wireguard-logs:/logs:ro
+    # Teaches CrowdSec to read wg-easy's failed logins, then starts it as normal.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        cd /etc/crowdsec
+        mkdir -p acquis.d parsers/s01-parse scenarios
+        cat > acquis.d/wg-easy.yaml <<'EOF'
+        filenames: [/logs/auth.log]
+        labels:
+          type: wg-easy
+        EOF
+        cat > parsers/s01-parse/wg-easy.yaml <<'EOF'
+        name: trentnbauer/wg-easy
+        description: Failed logins in the wg-easy web UI
+        filter: evt.Line.Labels.type == 'wg-easy'
+        onsuccess: next_stage
+        grok:
+          pattern: '^Security failure: type=%{NOTSPACE:type} (username=.* )?ip=%{IP:source_ip}$$'
+          expression: evt.Line.Raw
+        statics:
+          - meta: log_type
+            value: wg-easy_failed_auth
+          - meta: service
+            value: wg-easy
+          - meta: source_ip
+            expression: evt.Parsed.source_ip
+        EOF
+        cat > scenarios/wg-easy-bf.yaml <<'EOF'
+        type: leaky
+        name: trentnbauer/wg-easy-bf
+        description: Guessing logins in the wg-easy web UI
+        filter: evt.Meta.log_type == 'wg-easy_failed_auth'
+        groupby: evt.Meta.source_ip
+        capacity: 5
+        leakspeed: 1m
+        blackhole: 5m
+        labels:
+          service: wg-easy
+          behavior: http:bruteforce
+          confidence: 3
+          spoofable: 0
+          label: wg-easy bruteforce
+          classification: [attack.T1110]
+          remediation: true
+        EOF
+        exec /bin/bash /docker_start.sh
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    environment:
+      CUSTOM_HOSTNAME: KMS
+      ENROLL_INSTANCE_NAME: KMS
+      ENROLL_KEY: ${CROWDSEC_ENROLL_KEY:-}
+      # Login for the CrowdSec Web UI, added to the engine at startup when both are set
+      AGENT_USERNAME: ${CROWDSEC_MACHINE_ID:-}
+      AGENT_PASSWORD: ${CROWDSEC_MACHINE_PASSWORD:-}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   data:
   wireguard:
+  wireguard-logs:
+  crowdsec-config:
+  crowdsec-data:
 
 networks:
   vpn:
