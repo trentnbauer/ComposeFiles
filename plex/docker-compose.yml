@@ -75,6 +75,7 @@ services:
       COLLECTIONS: andrebrait/plex
       CUSTOM_HOSTNAME: Plex
       ENROLL_INSTANCE_NAME: Plex
+      DISABLE_LOCAL_API: "false"
       ENROLL_KEY: ${CROWDSEC_ENROLL_KEY:-}
       # Login for the CrowdSec Web UI, added to the engine at startup when both are set
       AGENT_USERNAME: ${CROWDSEC_MACHINE_ID:-}
