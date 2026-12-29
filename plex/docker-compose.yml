@@ -27,6 +27,15 @@ services:
       timeout: 50s
       retries: 3
       start_period: 30s
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        prefs="/config/Library/Application Support/Plex Media Server/Preferences.xml"
+        if [ -f "$$prefs" ]; then
+          sed -i -e 's/ logDebug="[^"]*"//' -e "s/<Preferences /&logDebug=\"$${PLEX_DEBUG_LOG:-1}\" /" "$$prefs"
+        fi
+        exec /init
     labels:
       - autoheal=true
     logging:
