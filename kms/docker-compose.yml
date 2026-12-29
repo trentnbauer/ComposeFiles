@@ -62,15 +62,26 @@ services:
       # Lets failed logins through Cloudflare show the visitor's address, for CrowdSec. DockFlare connects from a private address.
       TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
     # iptables: drops everything from VPN users except KMS, whatever their own config or the UI says. If the rules fail, the VPN does not start.
+    # vpn_failed, vpn_blocked: WireGuard only ever replies to people it knows, and says nothing about the rest. So 10 connection attempts
+    # (always 176 bytes) in 10 minutes without a reply blocks that address for an hour. Restart this container to unblock everyone.
+    # shortcut: each list holds the last 100 addresses; raise ip_list_tot on the host's xt_recent module if that ever fills up.
     # hook.cjs: uses Cloudflare's own visitor address, as X-Forwarded-For can be faked. Also limits one-time links to 10 opens every
     # 5 minutes in total, as wg-easy only picks from 1000 possible links per person, so they could be guessed while one is active.
-    # The loop: prints the log as normal, and copies failed logins to a file for CrowdSec.
+    # The loops: copy blocked VPN addresses and failed logins to a file for CrowdSec, and print the log as normal.
     command:
       - /bin/sh
       - -ec
       - |
         iptables -t mangle -A PREROUTING -i wg0 -d 10.42.42.2 -p tcp --dport 1688 -j ACCEPT
         iptables -t mangle -A PREROUTING -i wg0 -j DROP
+        vpn="-p udp --dport ${WG_PORT:-51820}"
+        {
+          iptables -A INPUT $$vpn -s 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16 -j ACCEPT &&
+          iptables -A INPUT $$vpn -m recent --name vpn_blocked --rcheck --seconds 3600 -j DROP &&
+          iptables -A INPUT $$vpn -m length --length 176 -m recent --name vpn_failed --set &&
+          iptables -A INPUT $$vpn -m recent --name vpn_failed --rcheck --seconds 600 --hitcount 10 -m recent --name vpn_blocked --set -j DROP &&
+          iptables -A OUTPUT -p udp --sport ${WG_PORT:-51820} -m recent --name vpn_failed --remove --rdest
+        } || echo "WARNING: failed VPN attempts are not being blocked, as the firewall rules could not be added"
         cat > /tmp/hook.cjs <<'EOF'
         const { Server } = require('http'), emit = Server.prototype.emit, opens = [];
         Server.prototype.emit = function (type, req, res, ...rest) {
@@ -90,6 +101,8 @@ services:
         };
         EOF
         : > /logs/auth.log
+        while sleep 10; do cat /proc/net/xt_recent/vpn_blocked; done 2>/dev/null |
+          awk '!seen[$$1,$$5]++ { sub("src=", "", $$1); print "VPN blocked: ip=" $$1; fflush() }' | tee -a /logs/auth.log &
         exec /usr/bin/dumb-init sh -c 'node -r /tmp/hook.cjs server/index.mjs 2>&1 | while IFS= read -r line; do
           printf "%s\n" "$$line"
           case "$$line" in "Security failure:"*) printf "%s\n" "$$line" >> /logs/auth.log;; esac
@@ -129,7 +142,8 @@ services:
       - dfgeneric.1.access.policy=bypass
       - dfgeneric.1.zonename=${WG_DOMAIN}
 
-  # Watches the WireGuard UI for password, 2FA and one-time link guessing. It only alerts, as there is no bouncer in this stack.
+  # Watches the WireGuard UI for password, 2FA and one-time link guessing, and reports addresses the VPN has blocked.
+  # It only alerts, as there is no bouncer in this stack. The wireguard service does the VPN blocking itself.
   crowdsec:
     image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
     restart: unless-stopped
@@ -170,6 +184,37 @@ services:
             value: wg-easy
           - meta: source_ip
             expression: evt.Parsed.source_ip
+        EOF
+        cat > parsers/s01-parse/wg-vpn.yaml <<'EOF'
+        name: trentnbauer/wg-vpn
+        description: Addresses blocked after failed WireGuard VPN attempts
+        filter: evt.Line.Labels.type == 'wg-easy'
+        onsuccess: next_stage
+        grok:
+          pattern: '^VPN blocked: ip=%{IP:source_ip}$$'
+          expression: evt.Line.Raw
+        statics:
+          - meta: log_type
+            value: wg-vpn_blocked
+          - meta: service
+            value: wireguard
+          - meta: source_ip
+            expression: evt.Parsed.source_ip
+        EOF
+        cat > scenarios/wg-vpn-bf.yaml <<'EOF'
+        type: trigger
+        name: trentnbauer/wg-vpn-bf
+        description: Repeated failed WireGuard VPN attempts
+        filter: evt.Meta.log_type == 'wg-vpn_blocked'
+        groupby: evt.Meta.source_ip
+        labels:
+          service: wireguard
+          behavior: generic:bruteforce
+          confidence: 3
+          spoofable: 3
+          label: WireGuard VPN bruteforce
+          classification: [attack.T1110]
+          remediation: true
         EOF
         cat > scenarios/wg-easy-bf.yaml <<'EOF'
         type: leaky
