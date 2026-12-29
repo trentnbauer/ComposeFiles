@@ -1,0 +1,55 @@
+services:
+  App:
+    image: ghcr.io/manimatter/decluttarr:v2.2.0@sha256:fd3dc206c17df32190cda1bed2ef3ee1cb9726bd108aa7e97e83e47cb3e72d78
+    restart: always
+    environment:
+      PUID: 1000
+      PGID: 1000
+      # TEST_RUN: True
+      LOG_LEVEL: INFO
+      TIMER: 10
+      PRIVATE_TRACKER_HANDLING: skip
+      PROTECTED_TAG: Don't Kill
+      # Defaults for all jobs
+      MAX_STRIKES: 3
+      MIN_DAYS_BETWEEN_SEARCHES: 7
+      MAX_CONCURRENT_SEARCHES: 3
+      # Jobs
+      REMOVE_FAILED_DOWNLOADS: True
+      REMOVE_METADATA_MISSING: True
+      REMOVE_MISSING_FILES: True
+      REMOVE_ORPHANS: True
+      REMOVE_SLOW: False
+      REMOVE_STALLED: True
+      REMOVE_UNMONITORED: True
+      SEARCH_MISSING: True
+      SEARCH_UNMET_CUTOFF: True
+      REMOVE_FAILED_IMPORTS: |
+        message_patterns:
+          - "*Not a Custom Format upgrade for existing*"
+          - "*Not an upgrade for existing*"
+          - "*Not a quality revision upgrade for existing*"
+          - "*Found matching series via grab history, but release was matched to series by ID. Automatic import is not possible. See the FAQ for details*"
+          - "*was not found in the grabbed release*"
+          - "*was unexpected considering the*"
+          - "*Found potentially dangerous file with extension*"
+          - "*Invalid video file, unsupported extension*"
+          - "*Invalid season or episode*"
+          - "*Unable to parse file*"
+          - "*Single episode file contains all episodes in seasons. Review file name or manually import*"
+          - "*Unable to determine if file is a sample*"
+          - "*Found executable file with extension*"
+      # Apps
+      RADARR: |
+        - base_url: "$RADARR_URL"
+          api_key: "$RADARR_KEY"
+      SONARR: |
+        - base_url: "$SONARR_URL"
+          api_key: "$SONARR_KEY"
+      # !ENV reads the two values below, so special characters in the password are safe
+      QBITTORRENT: |
+        - base_url: "$QBITTORRENT_URL"
+          username: !ENV QBITTORRENT_USERNAME
+          password: !ENV QBITTORRENT_PASSWORD
+      QBITTORRENT_USERNAME: $QBITTORRENT_USERNAME
+      QBITTORRENT_PASSWORD: $QBITTORRENT_PASSWORD
