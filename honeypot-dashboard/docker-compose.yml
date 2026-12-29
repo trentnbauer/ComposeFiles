@@ -88,6 +88,12 @@ services:
     mem_limit: 1g
     ports:
       - ${GRAFANA_PORT:-3030}:3000
+    labels:
+      - dockflare.enable=true
+      - dockflare.0.hostname=${SUBDOMAIN}${DOMAIN}
+      - dockflare.0.service=http://localhost:${GRAFANA_PORT:-3030}
+      - dockflare.0.access.policy=default_tld   # login comes from the wildcard application in Cloudflare Zero Trust
+      - dockflare.0.zonename=${DOMAIN}
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?add it to .env}   # only used on the first start
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/honeypot.json
