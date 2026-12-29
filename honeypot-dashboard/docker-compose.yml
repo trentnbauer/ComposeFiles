@@ -4,7 +4,6 @@
 # On the first start logpull makes its own SSH key. Its container log shows the line to add on the honeypot.
 x-defaults: &defaults
   restart: unless-stopped
-  security_opt: ["no-new-privileges:true"]
   logging:
     driver: json-file
     options:
