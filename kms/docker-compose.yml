@@ -1,6 +1,6 @@
 services:
   server:
-    image: 11notes/kms:1.5.0
+    image: 11notes/kms:1.0.3@sha256:a138e703a037c7e81e5e40bfa10fb9a9ec85ed3549e6680d0fbeafa65656fcd3
     env_file:
       - .env
     volumes:
