@@ -1,0 +1,46 @@
+services:
+  backend:
+    image: 11notes/kms:1.0.3@sha256:a138e703a037c7e81e5e40bfa10fb9a9ec85ed3549e6680d0fbeafa65656fcd3
+    environment:
+      TZ: ${TZ:-Australia/Melbourne}
+    volumes:
+      - data:/kms/var
+    ports:
+      - ${KMSPORT:-1688}:1688/tcp
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      - autoheal=true
+
+  frontend:
+    image: 11notes/kms-gui:1.0.3@sha256:f3d9365e634fb3f505b6b759c380ce09a6790e615e42a1587c37686fdf7ca1f7
+    depends_on:
+      backend:
+        condition: service_healthy
+        restart: true
+    environment:
+      TZ: ${TZ:-Australia/Melbourne}
+    volumes:
+      - data:/kms/var
+    ports:
+      - ${WEBPORT:-3000}:3000/tcp
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      - autoheal=true
+      - dfgeneric.enable=${CFTUNNEL_FRONTEND:-true}
+      - dfgeneric.0.hostname=${CFSUBDOMAIN_FRONTEND}${CFDOMAIN_FRONTEND}
+      - dfgeneric.0.service=http://${HOSTNAME_FRONTEND:-localhost}:${WEBPORT:-3000}
+      - dfgeneric.0.access.policy=${CFPOLICY_FRONTEND:-default_tld}
+      - dfgeneric.0.zonename=${CFDOMAIN_FRONTEND}
+
+volumes:
+  data:
