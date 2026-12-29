@@ -1,0 +1,73 @@
+# CrowdSec for a UniFi gateway. The bouncer is not in this stack: it runs on the gateway itself and reads
+# its block list from port 18083. Blocking through the UniFi API is what crashes the Network application.
+services:
+  crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
+    restart: unless-stopped
+    ports:
+      - ${SYSLOG_PORT:-514}:514/udp   # logs from the gateway
+      - 18083:8080   # LAPI (bouncer on the gateway, crowdsec-web-ui)
+      - 16063:6060   # metrics (crowdsec-web-ui)
+    volumes:
+      - crowdsec-config:/etc/crowdsec
+      - crowdsec-data:/var/lib/crowdsec/data
+    # Makes CrowdSec listen for the gateway's syslog, then starts it as normal.
+    # UniFi's syslog is not quite standard, so CrowdSec's own syslog parser is turned off.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /etc/crowdsec/acquis.d
+        printf 'source: syslog\nlisten_addr: 0.0.0.0\nlisten_port: 514\ndisable_rfc_parser: true\nlabels:\n  type: unifi\n' > /etc/crowdsec/acquis.d/unifi.yaml
+        exec /bin/bash /docker_start.sh
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    environment:
+      COLLECTIONS: crowdsecurity/unifi crowdsecurity/whitelist-good-actors
+      CUSTOM_HOSTNAME: UniFi
+      ENROLL_INSTANCE_NAME: UniFi
+      ENROLL_KEY: ${CROWDSEC_ENROLL_KEY:-}
+      # Key for the bouncer on the gateway
+      BOUNCER_KEY_unifi: ${CROWDSEC_BOUNCER_KEY:?set CROWDSEC_BOUNCER_KEY in .env}
+      # Login for the blocklist importer below and the CrowdSec Web UI
+      AGENT_USERNAME: ${CROWDSEC_MACHINE_ID:?set CROWDSEC_MACHINE_ID in .env}
+      AGENT_PASSWORD: ${CROWDSEC_MACHINE_PASSWORD:?set CROWDSEC_MACHINE_PASSWORD in .env}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  blocklist:
+    image: ghcr.io/wolffcatskyy/crowdsec-blocklist-import:3.10.0@sha256:474dcf5faffb4b6a26d81dfad5ce6d59a4ebb268682058b04b8b3d99cf349063
+    restart: unless-stopped
+    depends_on:
+      crowdsec:
+        condition: service_healthy
+    environment:
+      CROWDSEC_LAPI_URL: http://crowdsec:8080
+      # Lets the importer count the bans already there. Without it, MAX_DECISIONS ignores them.
+      CROWDSEC_LAPI_KEY: ${CROWDSEC_BOUNCER_KEY}
+      CROWDSEC_MACHINE_ID: ${CROWDSEC_MACHINE_ID}
+      CROWDSEC_MACHINE_PASSWORD: ${CROWDSEC_MACHINE_PASSWORD}
+      # Small, high-confidence set of lists meant for UniFi gateways
+      PRESET: embedded
+      # Stop adding once CrowdSec holds this many bans in total
+      MAX_DECISIONS: ${MAX_DECISIONS:-12000}
+      DECISION_DURATION: 24h
+      INTERVAL: 21600
+      TELEMETRY_ENABLED: "false"
+      METRICS_ENABLED: "false"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  crowdsec-config:
+  crowdsec-data:
