@@ -48,7 +48,8 @@ services:
     depends_on:
       crowdsec:
         condition: service_healthy
-    # Reads CROWDSEC_MACHINE_ID, CROWDSEC_MACHINE_PASSWORD and MAX_DECISIONS (most bans in total) from .env
+    # Reads CROWDSEC_MACHINE_ID, CROWDSEC_MACHINE_PASSWORD and MAX_DECISIONS from .env. It stops importing once
+    # CrowdSec holds MAX_DECISIONS bans, counting the community blocklist (about 15000), so allow for both.
     env_file:
       - .env
     environment:
