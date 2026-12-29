@@ -41,23 +41,23 @@ services:
     labels:
       - autoheal=true
       - dfgeneric.enable=${CFTUNNEL:-true}
-      - dfgeneric.0.hostname=${SUBDOMAIN}${DOMAIN}
+      - dfgeneric.0.hostname=${KMS_SUBDOMAIN}${KMS_DOMAIN}
       - dfgeneric.0.service=http://${HOSTNAME:-localhost}:${WEBPORT:-3000}
       - dfgeneric.0.access.policy=${CFPOLICY:-default_tld}
-      - dfgeneric.0.zonename=${DOMAIN}
+      - dfgeneric.0.zonename=${KMS_DOMAIN}
 
-  # VPN that only reaches the KMS server, at 10.42.42.2:1688. Add and remove people at http://<this host>:51821 (not published through Cloudflare).
-  # The router must forward WGPORT/udp to this host. The WG* values in .env only apply to the first start; after that, change them in the UI.
+  # VPN that only reaches the KMS server, at 10.42.42.2:1688. Add and remove people at http://<this host>:51821 or through Cloudflare.
+  # The router must forward WG_PORT/udp to this host. The WG_* sign-in, host and port values in .env only apply to the first start; after that, change them in the UI.
   wireguard:
     image: ghcr.io/wg-easy/wg-easy:15.5.0@sha256:071f79a639e9361123a5e57733107320207b844ddbbd92dfa6962f541fe8aac8
     environment:
-      INSECURE: "true"   # allows signing in over http on the local network
+      INSECURE: "true"   # allows signing in over http on the local network; Cloudflare still serves https
       DISABLE_IPV6: "true"
       INIT_ENABLED: "true"
-      INIT_USERNAME: ${WGUSERNAME:-admin}
-      INIT_PASSWORD: ${WGPASSWORD:?}
-      INIT_HOST: ${WGHOST:?}
-      INIT_PORT: ${WGPORT:-51820}
+      INIT_USERNAME: ${WG_USERNAME:-admin}
+      INIT_PASSWORD: ${WG_PASSWORD:?}
+      INIT_HOST: ${WG_HOST:?}
+      INIT_PORT: ${WG_PORT:-51820}
       INIT_ALLOWED_IPS: 10.42.42.2/32
     # Drops everything from VPN users except KMS, whatever their own config or the UI says. If the rules fail, the VPN does not start.
     command:
@@ -73,8 +73,8 @@ services:
       - wireguard:/etc/wireguard
       - /lib/modules:/lib/modules:ro
     ports:
-      - ${WGPORT:-51820}:${WGPORT:-51820}/udp
-      - ${WGWEBPORT:-51821}:51821/tcp
+      - ${WG_PORT:-51820}:${WG_PORT:-51820}/udp
+      - ${WG_WEBPORT:-51821}:51821/tcp
     cap_add:
       - NET_ADMIN
       - SYS_MODULE
@@ -89,6 +89,11 @@ services:
         max-file: "3"
     labels:
       - autoheal=true
+      - dfgeneric.enable=${CFTUNNEL:-true}
+      - dfgeneric.0.hostname=${WG_SUBDOMAIN}${WG_DOMAIN}
+      - dfgeneric.0.service=http://${HOSTNAME:-localhost}:${WG_WEBPORT:-51821}
+      - dfgeneric.0.access.policy=${CFPOLICY:-default_tld}
+      - dfgeneric.0.zonename=${WG_DOMAIN}
 
 volumes:
   data:
