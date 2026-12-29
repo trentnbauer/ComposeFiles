@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/trentnbauer/garage:0.187.0@sha256:68b99aa400cad190eeaa103a73402c52edf2aa0848ca06b0398bd63bcc25da22
+    image: ghcr.io/trentnbauer/garage:0.188.0@sha256:6acf8316f42502d9601f2aa236e7f9514bdaa07f1009ce155d17acc6df9fedfa
     restart: unless-stopped
     environment:
       PORT: "3000"
