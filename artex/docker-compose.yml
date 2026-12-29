@@ -1,0 +1,118 @@
+# ARTEX, an AI penetration tester: https://github.com/BaaRai/ARTEX. Only test systems you own or may test.
+# The runner controls Docker, so it has full control of this host. Keep the console off the internet.
+# First visit: http://<host>:8787 asks for a setup token, which is in the artex container's log.
+# Update the four ARTEX images together, they must be the same version.
+x-defaults: &defaults
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # These two stop straight away. They only download the images that the runner uses, as it can't download them itself.
+  artex-worker:
+    image: &worker ghcr.io/baarai/artex-worker:0.7.2@sha256:a245e0c91c412c9bfdd0f19052f7f6a212775a9ab752344a97e852eaf0dd78b8
+    restart: "no"
+    network_mode: none
+    entrypoint: ["true"]
+  artex-egress-proxy:
+    image: &egress ghcr.io/baarai/artex-egress-proxy:0.7.2@sha256:dfbdeed180e0cbf67d42f95c02927eb2efbb1a1ceccc83e1826301bdb1393540
+    restart: "no"
+    network_mode: none
+    entrypoint: ["true"]
+
+  artex:
+    <<: *defaults
+    image: ghcr.io/baarai/artex:0.7.2@sha256:0ce5e399e215a98cc071cca93f26eeb44fbcf2636aad65e6566e7b35770e3dae
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      artex-runner:
+        condition: service_healthy
+    networks: [default, runner-net, capture-net]
+    ports:
+      - ${ARTEX_PORT:-8787}:8787
+    env_file:
+      - .env
+    environment:
+      ARTEX_PG_HOST: postgres
+      ARTEX_PG_PORT: "5432"
+      ARTEX_PG_USER: artex
+      ARTEX_PG_PASSWORD: ${POSTGRES_PASSWORD:?add it to .env}
+      ARTEX_PG_DBNAME: artex
+      ARTEX_PG_SSLMODE: disable
+      ARTEX_JWT_KEY_DIR: /app/keys
+      ARTEX_SANDBOX: required   # agents only run commands in throwaway containers
+      ARTEX_RUNNER_URL: http://artex-runner:8789
+      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?add it to .env}
+    volumes:
+      # Folders, not Docker volumes: the runner can only pass folders on to the containers it starts.
+      # Back up keys/ with the database, the saved API keys can't be read without it.
+      - /opt/artex/data:/app/data
+      - /opt/artex/keys:/app/keys
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8787/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 2m
+
+  # Starts a worker and an egress proxy container for each task
+  artex-runner:
+    <<: *defaults
+    image: ghcr.io/baarai/artex-runner:0.7.2@sha256:8817f93d55d30b6e2d87da41e1e45be9d0063896c19af8e9676e1f4afaa60cee
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    depends_on:
+      artex-worker:
+        condition: service_completed_successfully
+      artex-egress-proxy:
+        condition: service_completed_successfully
+    networks: [runner-net]
+    environment:
+      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?add it to .env}
+      ARTEX_WORKER_IMAGE: *worker
+      ARTEX_EGRESS_PROXY_IMAGE: *egress
+      ARTEX_CAPTURE_UPSTREAM: artex:8788
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/artex/data/tasks:/app/data/tasks
+      - /opt/artex/data/egress-audit:/app/data/egress-audit
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -H \"Authorization: Bearer $$ARTEX_RUNNER_TOKEN\" http://127.0.0.1:8789/v1/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres:
+    <<: *defaults
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    environment:
+      POSTGRES_USER: artex
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?add it to .env}
+      POSTGRES_DB: artex
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U artex -d artex"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  runner-net:
+    internal: true
+  # The runner looks these two up by name
+  egress-net:
+    name: egress-net
+  capture-net:
+    name: capture-net
+    internal: true
+
+volumes:
+  pgdata:
