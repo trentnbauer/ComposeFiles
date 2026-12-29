@@ -7,6 +7,10 @@ services:
       - data:/kms/var
     ports:
       - ${KMSPORT:-1688}:1688/tcp
+    networks:
+      default:
+      vpn:
+        ipv4_address: 10.42.42.2   # the address VPN users activate against
     restart: always
     logging:
       driver: "json-file"
@@ -42,5 +46,57 @@ services:
       - dfgeneric.0.access.policy=${CFPOLICY:-default_tld}
       - dfgeneric.0.zonename=${FDOMAIN}
 
+  # VPN that only reaches the KMS server, at 10.42.42.2:1688. Add and remove people at http://<this host>:51821 (not published through Cloudflare).
+  # The router must forward WGPORT/udp to this host. The WG* values in .env only apply to the first start; after that, change them in the UI.
+  wireguard:
+    image: ghcr.io/wg-easy/wg-easy:15.5.0@sha256:071f79a639e9361123a5e57733107320207b844ddbbd92dfa6962f541fe8aac8
+    environment:
+      INSECURE: "true"   # allows signing in over http on the local network
+      DISABLE_IPV6: "true"
+      INIT_ENABLED: "true"
+      INIT_USERNAME: ${WGUSERNAME:-admin}
+      INIT_PASSWORD: ${WGPASSWORD:?}
+      INIT_HOST: ${WGHOST:?}
+      INIT_PORT: ${WGPORT:-51820}
+      INIT_ALLOWED_IPS: 10.42.42.2/32
+    # Drops everything from VPN users except KMS, whatever their own config or the UI says. If the rules fail, the VPN does not start.
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        iptables -t mangle -A PREROUTING -i wg0 -d 10.42.42.2 -p tcp --dport 1688 -j ACCEPT
+        iptables -t mangle -A PREROUTING -i wg0 -j DROP
+        exec /usr/bin/dumb-init node server/index.mjs
+    networks:
+      - vpn
+    volumes:
+      - wireguard:/etc/wireguard
+      - /lib/modules:/lib/modules:ro
+    ports:
+      - ${WGPORT:-51820}:${WGPORT:-51820}/udp
+      - ${WGWEBPORT:-51821}:51821/tcp
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    sysctls:
+      - net.ipv4.ip_forward=1
+      - net.ipv4.conf.all.src_valid_mark=1
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      - autoheal=true
+
 volumes:
   data:
+  wireguard:
+
+networks:
+  vpn:
+    ipam:
+      config:
+        - subnet: 10.42.42.0/24
+          ip_range: 10.42.42.128/25   # automatic addresses, so nothing takes 10.42.42.2
