@@ -32,10 +32,10 @@ services:
       ENROLL_INSTANCE_NAME: UniFi
       ENROLL_KEY: ${CROWDSEC_ENROLL_KEY:-}
       # Key for the bouncer on the gateway
-      BOUNCER_KEY_unifi: ${CROWDSEC_BOUNCER_KEY:?set CROWDSEC_BOUNCER_KEY in .env}
+      BOUNCER_KEY_unifi: ${CROWDSEC_BOUNCER_KEY:?}
       # Login for the blocklist importer below and the CrowdSec Web UI
-      AGENT_USERNAME: ${CROWDSEC_MACHINE_ID:?set CROWDSEC_MACHINE_ID in .env}
-      AGENT_PASSWORD: ${CROWDSEC_MACHINE_PASSWORD:?set CROWDSEC_MACHINE_PASSWORD in .env}
+      AGENT_USERNAME: ${CROWDSEC_MACHINE_ID:?}
+      AGENT_PASSWORD: ${CROWDSEC_MACHINE_PASSWORD:?}
     logging:
       driver: json-file
       options:
