@@ -1,0 +1,161 @@
+# Shows what attackers do on the honeypot (the honeypot stack, on its own isolated host).
+# This stack fetches the logs. The honeypot never connects to it, so don't open the firewall for that.
+# Attackers typed what is in these logs: never follow links or run commands found in them.
+# On the first start logpull makes its own SSH key. Its container log shows the line to add on the honeypot.
+x-defaults: &defaults
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # Copies both log files every 10 seconds. The honeypot keeps them in memory and deletes them often, Loki keeps the history.
+  logpull:
+    <<: *defaults
+    image: alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+    mem_limit: 128m
+    environment:
+      HONEYPOT: ${HONEYPOT_IP:-192.168.2.128}
+      PULL_FROM: ${PULL_FROM_IP:-10.0.0.26}   # this host's address, the only one the key works from
+    volumes:
+      - ssh:/ssh   # private key and the honeypot's host key
+      - logs:/logs
+    # --inplace matters: without it Alloy sees a new file each time and reads it all again
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        apk add --no-cache rsync openssh-client
+        [ -s /ssh/key ] || ssh-keygen -q -t ed25519 -N '' -C logpull -f /ssh/key
+        while true; do
+          if ! rsync -t --inplace --timeout=30 \
+            -e 'ssh -i /ssh/key -o UserKnownHostsFile=/ssh/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=10' \
+            "root@$$HONEYPOT:/cowrie.json" "root@$$HONEYPOT:/opencanary.json" /logs/; then
+            echo "Could not copy the logs. If this key is not on the honeypot yet, add this line to /root/.ssh/authorized_keys there:"
+            echo "from=\"$$PULL_FROM\",restrict,command=\"/usr/bin/rrsync -ro /var/lib/docker/volumes/honeypot_logs/_data\" $$(cat /ssh/key.pub)"
+            sleep 50
+          fi
+          sleep 10
+        done
+
+  # Sends new log lines to Loki
+  alloy:
+    <<: *defaults
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+    mem_limit: 512m
+    volumes:
+      - logs:/logs:ro
+      - alloy-data:/var/lib/alloy/data
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        cat > /etc/alloy/config.alloy <<'EOF'
+        local.file_match "honeypot" {
+          path_targets = [
+            {__path__ = "/logs/cowrie.json", job = "cowrie"},
+            {__path__ = "/logs/opencanary.json", job = "opencanary"},
+          ]
+        }
+        loki.source.file "honeypot" {
+          targets    = local.file_match.honeypot.targets
+          forward_to = [loki.write.local.receiver]
+        }
+        loki.write "local" {
+          endpoint {
+            url = "http://loki:3100/loki/api/v1/push"
+          }
+        }
+        EOF
+        exec /bin/alloy run --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+
+  # Stores the logs. Keeps everything, no retention is set.
+  loki:
+    <<: *defaults
+    image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+    mem_limit: 1g
+    # The default of 500 breaks the top source IPs panel once more than 500 addresses have visited
+    command: -config.file=/etc/loki/local-config.yaml -querier.max-query-series=100000
+    volumes:
+      - loki-data:/loki
+
+  grafana:
+    <<: *defaults
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    mem_limit: 1g
+    ports:
+      - ${GRAFANA_PORT:-3030}:3000
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?add it to .env}   # only used on the first start
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/honeypot.json
+    volumes:
+      - grafana-data:/var/lib/grafana
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        cd /etc/grafana/provisioning
+        cat > datasources/loki.yaml <<'EOF'
+        apiVersion: 1
+        datasources:
+          - name: Loki
+            uid: loki
+            type: loki
+            access: proxy
+            url: http://loki:3100
+            isDefault: true
+        EOF
+        cat > dashboards/honeypot.yaml <<'EOF'
+        apiVersion: 1
+        providers:
+          - name: honeypot
+            options:
+              path: /etc/grafana/provisioning/dashboards
+        EOF
+        cat > dashboards/honeypot.json <<'EOF'
+        {
+          "uid": "honeypot", "title": "Honeypot", "schemaVersion": 39, "refresh": "30s",
+          "time": {"from": "now-24h", "to": "now"},
+          "panels": [
+            {
+              "id": 1, "title": "Top source IPs (SSH and Telnet)", "type": "table",
+              "gridPos": {"x": 0, "y": 0, "w": 8, "h": 11},
+              "datasource": {"type": "loki", "uid": "loki"},
+              "targets": [{"refId": "A", "queryType": "instant", "expr": "topk(10, sum by (src_ip) (count_over_time({job=\"cowrie\"} | json | eventid=\"cowrie.session.connect\" [$$__range])))"}],
+              "transformations": [{"id": "organize", "options": {"excludeByName": {"Time": true}, "renameByName": {"src_ip": "Address", "Value #A": "Connections"}}}]
+            },
+            {
+              "id": 2, "title": "Login attempts (SSH and Telnet)", "type": "logs",
+              "gridPos": {"x": 8, "y": 0, "w": 16, "h": 11},
+              "datasource": {"type": "loki", "uid": "loki"},
+              "options": {"showTime": true, "wrapLogMessage": true},
+              "targets": [{"refId": "A", "queryType": "range", "expr": "{job=\"cowrie\"} | json | eventid=~\"cowrie.login.*\" | line_format \"{{.src_ip}}  {{.username}} / {{.password}}  {{.eventid}}\""}]
+            },
+            {
+              "id": 3, "title": "Commands typed", "type": "logs",
+              "gridPos": {"x": 0, "y": 11, "w": 12, "h": 12},
+              "datasource": {"type": "loki", "uid": "loki"},
+              "options": {"showTime": true, "wrapLogMessage": true},
+              "targets": [{"refId": "A", "queryType": "range", "expr": "{job=\"cowrie\"} | json | eventid=\"cowrie.command.input\" | line_format \"{{.src_ip}}  {{.input}}\""}]
+            },
+            {
+              "id": 4, "title": "Other services (web, FTP, databases, remote desktop)", "type": "logs",
+              "gridPos": {"x": 12, "y": 11, "w": 12, "h": 12},
+              "datasource": {"type": "loki", "uid": "loki"},
+              "options": {"showTime": true, "wrapLogMessage": true},
+              "targets": [{"refId": "A", "queryType": "range", "expr": "{job=\"opencanary\"} | json | src_host!=\"\" | line_format \"{{.src_host}} port {{.dst_port}}  {{.logdata_USERNAME}} {{.logdata_PASSWORD}} {{.logdata_PATH}}\""}]
+            }
+          ]
+        }
+        EOF
+        exec /run.sh
+
+volumes:
+  ssh:
+  logs:
+  alloy-data:
+  loki-data:
+  grafana-data:
