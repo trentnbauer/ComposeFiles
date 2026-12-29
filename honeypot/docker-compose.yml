@@ -1,0 +1,196 @@
+# Fake services that log whoever pokes them. Nobody has a reason to connect, so CrowdSec bans an address on its first try.
+# Nothing is reachable from the internet until the router forwards a port here, for example WAN 22 to 10022 on this host.
+# Forward straight from the router, not through Cloudflare, or every visitor has the same private address and is ignored.
+x-honeypot: &honeypot
+  restart: unless-stopped
+  user: "999:999"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 200
+  cpus: 0.5
+  mem_limit: 512m
+  networks: [honeypot]
+  dns: [127.0.0.1]   # no DNS, so attackers can't use it to send data out
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # Fake Linux server. Lets some logins in and records what they type. The shell is a simulation, no command really runs.
+  cowrie:
+    <<: *honeypot
+    image: cowrie/cowrie:3.1.14@sha256:0e3237cd74b5f838b0e5ca7fbd12eb9667592b50ae66317f55d3a18227baea9e
+    ports:
+      - 10022:22   # SSH
+      - 10023:23   # Telnet
+    environment:
+      COWRIE_HONEYPOT_HOSTNAME: files01
+      COWRIE_HONEYPOT_LOG_PATH: /logs
+      COWRIE_HONEYPOT_TTYLOG: "false"
+      COWRIE_SSH_LISTEN_ENDPOINTS: tcp:22:interface=0.0.0.0
+      COWRIE_TELNET_ENABLED: "true"
+      COWRIE_TELNET_LISTEN_ENDPOINTS: tcp:23:interface=0.0.0.0
+    volumes:
+      - logs:/logs
+    tmpfs:
+      - /cowrie/cowrie-git/var:size=64m,uid=999,gid=999,noexec   # files attackers upload, wiped on restart
+      - /tmp:size=16m,uid=999,gid=999,noexec
+
+  # Fake file, web, database and remote desktop servers. No login ever works.
+  opencanary:
+    <<: *honeypot
+    image: thinkst/opencanary:0.9.10@sha256:4e51338e3b6e349652b0604be656d9b8fc1cde2cd40409b2e956f1da3eb673a1
+    ports:
+      - 10021:21   # FTP
+      - 10080:80   # web
+      - 11433:1433   # Microsoft SQL
+      - 13306:3306   # MySQL
+      - 13389:3389   # Remote Desktop
+      - 15900:5900   # VNC
+      - 16379:6379   # Redis
+    environment:
+      HOME: /tmp
+    volumes:
+      - logs:/logs
+    tmpfs:
+      - /tmp:size=16m,uid=999,gid=999,noexec
+    # OpenCanary only logs visits to its login page. honeypot.tac also logs requests for pages that don't exist, such as /.env.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        cat > /tmp/.opencanary.conf <<'EOF'
+        {
+          "device.node_id": "honeypot",
+          "ftp.enabled": true, "ftp.port": 21, "ftp.log_auth_attempt_initiated": true,
+          "http.enabled": true, "http.port": 80, "http.skin": "nasLogin", "http.banner": "nginx",
+          "http.log_redirect_request": true, "http.log_unimplemented_method_requests": true,
+          "mssql.enabled": true, "mssql.port": 1433, "mssql.version": "2012",
+          "mysql.enabled": true, "mysql.port": 3306, "mysql.banner": "5.7.44-log", "mysql.log_connection_made": true,
+          "rdp.enabled": true, "rdp.port": 3389,
+          "vnc.enabled": true, "vnc.port": 5900,
+          "redis.enabled": true, "redis.port": 6379,
+          "logger": {"class": "PyLogger", "kwargs": {
+            "formatters": {"plain": {"format": "%(message)s"}},
+            "handlers": {
+              "console": {"class": "logging.StreamHandler", "stream": "ext://sys.stdout"},
+              "file": {"class": "logging.handlers.RotatingFileHandler", "filename": "/logs/opencanary.json", "maxBytes": 20000000, "backupCount": 1}
+            }
+          }}
+        }
+        EOF
+        cat > /tmp/honeypot.tac <<'EOF'
+        from opencanary.modules.http import Error
+        render = Error.render
+        def log_and_render(self, request):
+            data = {"PATH": request.path, "METHOD": request.method, "USERAGENT": request.getHeader("user-agent")}
+            self.factory.log(data, transport=request.transport, logtype=self.factory.logger.LOG_HTTP_GET)
+            return render(self, request)
+        Error.render = log_and_render
+        exec(open("/opencanary/.venv/bin/opencanary.tac").read())
+        EOF
+        exec twistd -noy /tmp/honeypot.tac --pidfile=
+
+  # Bans every address that touches a honeypot, for 4 hours. The ban only blocks anything where a bouncer reads this engine.
+  crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
+    restart: unless-stopped
+    ports:
+      - 18087:8080   # LAPI (crowdsec-web-ui)
+      - 16067:6060   # metrics (crowdsec-web-ui)
+    volumes:
+      - crowdsec-config:/etc/crowdsec
+      - crowdsec-data:/var/lib/crowdsec/data
+      - logs:/logs
+    # Teaches CrowdSec to read both honeypots, then starts it as normal.
+    # The loop deletes Cowrie's older logs, as Cowrie starts a new file every day and never cleans up.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        cd /etc/crowdsec
+        mkdir -p acquis.d parsers/s01-parse scenarios
+        cat > acquis.d/honeypot.yaml <<'EOF'
+        filenames: [/logs/cowrie.json, /logs/opencanary.json]
+        force_inotify: true
+        labels:
+          type: honeypot
+        EOF
+        cat > parsers/s01-parse/honeypot.yaml <<'EOF'
+        name: trentnbauer/honeypot
+        description: Cowrie and OpenCanary JSON logs
+        filter: |
+          evt.Line.Labels.type == 'honeypot' &&
+          UnmarshalJSON(evt.Line.Raw, evt.Unmarshaled, 'hp') in ['', nil] &&
+          (evt.Unmarshaled.hp.src_ip ?? evt.Unmarshaled.hp.src_host ?? '') != ''
+        onsuccess: next_stage
+        statics:
+          - meta: log_type
+            value: honeypot
+          - meta: service
+            value: honeypot
+          - meta: source_ip
+            expression: evt.Unmarshaled.hp.src_ip ?? evt.Unmarshaled.hp.src_host
+          - meta: dest_port
+            expression: "evt.Unmarshaled.hp.dst_port != nil ? string(int(evt.Unmarshaled.hp.dst_port)) : ''"
+          - meta: http_path
+            expression: evt.Unmarshaled.hp.logdata?.PATH ?? ''
+        EOF
+        cat > scenarios/honeypot.yaml <<'EOF'
+        type: trigger
+        name: trentnbauer/honeypot
+        description: Connected to a honeypot
+        filter: evt.Meta.log_type == 'honeypot'
+        groupby: evt.Meta.source_ip
+        blackhole: 1h
+        labels:
+          service: honeypot
+          behavior: generic:scan
+          confidence: 3
+          spoofable: 0
+          label: Honeypot probe
+          classification: [attack.T1595]
+          remediation: true
+        EOF
+        while sleep 3600; do find /logs -name 'cowrie.json.*' -delete; done &
+        exec /bin/bash /docker_start.sh
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    environment:
+      CUSTOM_HOSTNAME: Honeypot
+      ENROLL_INSTANCE_NAME: Honeypot
+      ENROLL_KEY: ${CROWDSEC_ENROLL_KEY:-}
+      # Login for the CrowdSec Web UI, added to the engine at startup when both are set
+      AGENT_USERNAME: ${CROWDSEC_MACHINE_ID:-}
+      AGENT_PASSWORD: ${CROWDSEC_MACHINE_PASSWORD:-}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  crowdsec-config:
+  crowdsec-data:
+  # Kept in memory and capped, so an attacker can't fill the disk. Wiped when the stack stops; alerts stay in CrowdSec.
+  # shortcut: if 256 MB fills up within a day, new probes go unnoticed until the stack restarts. Raise the size if that happens.
+  logs:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=256m,uid=999,gid=999,mode=0755,noexec,nosuid,nodev
+
+networks:
+  # The honeypots can answer visitors but can't open connections to the internet, or to each other.
+  # They could still reach services on this host itself, so prefer a host that isn't critical.
+  honeypot:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.enable_icc: "false"
