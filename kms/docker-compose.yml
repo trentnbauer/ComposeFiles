@@ -17,7 +17,7 @@ services:
       - autoheal=true
 
   webui:
-    image: 11notes/kms-gui:1.3.0
+    image: ghcr.io/11notes/kms-gui:1.0.3@sha256:f3d9365e634fb3f505b6b759c380ce09a6790e615e42a1587c37686fdf7ca1f7
     depends_on:
       server:
         condition: service_healthy
