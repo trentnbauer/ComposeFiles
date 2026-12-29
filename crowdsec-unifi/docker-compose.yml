@@ -9,8 +9,8 @@ services:
       - 18083:8080   # LAPI (bouncer on the gateway, crowdsec-web-ui)
       - 16063:6060   # metrics (crowdsec-web-ui)
     volumes:
-      - crowdsec-config:/etc/crowdsec
-      - crowdsec-data:/var/lib/crowdsec/data
+      - config:/etc/crowdsec
+      - data:/var/lib/crowdsec/data
     # Makes CrowdSec listen for the gateway's syslog, then starts it as normal.
     # UniFi's syslog is not quite standard, so CrowdSec's own syslog parser is turned off.
     entrypoint:
@@ -68,5 +68,5 @@ services:
         max-file: "3"
 
 volumes:
-  crowdsec-config:
-  crowdsec-data:
+  config:
+  data:
