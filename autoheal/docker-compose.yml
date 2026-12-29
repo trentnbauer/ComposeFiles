@@ -1,0 +1,15 @@
+version: '3'
+services:
+  app:
+    deploy:
+      replicas: 1
+    env_file:
+      - .env
+    image: willfarrell/autoheal@sha256:693d4505ff7d6bc2705965f7a03303c8958521fbe8f943a8afae7f440190dfa5
+    network_mode: none
+    restart: always
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    security_opt:
+      - apparmor:unconfined
