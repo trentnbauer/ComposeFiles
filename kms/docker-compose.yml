@@ -27,7 +27,7 @@ services:
     volumes:
       - data:/kms/var
     ports:
-      - ${WEBPORT:-3000}:3000
+      - ${WEBPORT:-3000}:3000/tcp
     restart: always
     logging:
       driver: "json-file"
