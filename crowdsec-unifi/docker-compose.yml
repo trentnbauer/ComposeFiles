@@ -48,16 +48,15 @@ services:
     depends_on:
       crowdsec:
         condition: service_healthy
+    # Reads CROWDSEC_MACHINE_ID, CROWDSEC_MACHINE_PASSWORD and MAX_DECISIONS (most bans in total) from .env
+    env_file:
+      - .env
     environment:
       CROWDSEC_LAPI_URL: http://crowdsec:8080
       # Lets the importer count the bans already there. Without it, MAX_DECISIONS ignores them.
       CROWDSEC_LAPI_KEY: ${CROWDSEC_BOUNCER_KEY}
-      CROWDSEC_MACHINE_ID: ${CROWDSEC_MACHINE_ID}
-      CROWDSEC_MACHINE_PASSWORD: ${CROWDSEC_MACHINE_PASSWORD}
       # Small, high-confidence set of lists meant for UniFi gateways
       PRESET: embedded
-      # Stop adding once CrowdSec holds this many bans in total
-      MAX_DECISIONS: ${MAX_DECISIONS:-12000}
       DECISION_DURATION: 24h
       INTERVAL: 21600
       TELEMETRY_ENABLED: "false"
