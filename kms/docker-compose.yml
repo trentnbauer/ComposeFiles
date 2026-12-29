@@ -40,7 +40,7 @@ services:
       - dfgeneric.0.hostname=${SUBDOMAIN}${DOMAIN}
       - dfgeneric.0.service=http://${HOSTNAME:-localhost}:${WEBPORT:-3000}
       - dfgeneric.0.access.policy=${CFPOLICY:-default_tld}
-      - dfgeneric.0.zonename=${FDOMAIN}
+      - dfgeneric.0.zonename=${DOMAIN}
 
 volumes:
   data:
