@@ -6,6 +6,49 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    # Any engine without a password in .env gets its own machine ID and password,
+    # which are saved in the secrets volume and registered with the engine.
+    # Approve each one on its engine, the command is in this container's log.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        for var in $${!CONFIG_INSTANCES_*}; do
+          [[ $$var =~ ^CONFIG_INSTANCES_[0-9]+_LAPI_URL$$ && $${!var} ]] || continue
+          auth=$${var%_URL}_AUTH
+          user=$${auth}_USERNAME pass=$${auth}_PASSWORD
+          other=$${auth}_PASSWORD_FILE cert=$${auth}_CERT_FILE type=$${auth}_TYPE
+          [[ $${!pass}$${!other}$${!cert}$${!type} ]] && continue
+          key=$$(printf %s "$${!var}" | sha256sum | cut -c1-16)
+          saved=/run/secrets/lapi-$$key
+          if [[ ! -s $$saved ]]; then
+            umask 077
+            node -p 'const r = n => crypto.randomBytes(n).toString("hex"); (process.argv[1] || "crowdsec-web-ui-" + r(4)) + "\n" + r(32)' "$${!user}" > "$$saved.tmp"
+            mv "$$saved.tmp" "$$saved"
+            umask 022
+          fi
+          { read -r id; read -r secret; } < "$$saved"
+          export "$$user=$$id" "$$pass=$$secret"
+          # Tries again every minute until the engine answers
+          URL=$${!var} ID=$$id SECRET=$$secret bash -c 'until node -e "$$0"; do sleep 60; done' '
+            const { URL: url, ID: id, SECRET: password } = process.env;
+            fetch(new URL("/v1/watchers", url), {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ machine_id: id, password }),
+              signal: AbortSignal.timeout(10000),
+            }).then(async r => {
+              if (r.ok) console.log("Registered with " + url + ". To approve it, run this on that engine: cscli machines validate " + id);
+              else if (r.status === 403) console.log(id + " is already registered with " + url + ", or the engine refuses remote registration");
+              else throw new Error("HTTP " + r.status + " " + await r.text());
+            }).catch(e => {
+              console.error("Could not register with " + url + ", retrying: " + (e.cause?.message || e.message));
+              process.exitCode = 1;
+            });
+          ' &
+        done
+        exec docker-entrypoint.sh node dist/server/index.js
     ports:
       - ${WEBUI:-3000}:3000
     volumes:
