@@ -34,9 +34,45 @@ services:
       options:
         max-size: "25m"
         max-file: "3"
+  crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
+    restart: unless-stopped
+    ports:
+      - 18082:8080   # LAPI (crowdsec-web-ui)
+      - 16062:6060   # metrics (crowdsec-web-ui)
+    # CrowdSec only reads a log file that exists when it starts; Plex creates it.
+    depends_on:
+      app:
+        condition: service_healthy
+    volumes:
+      - crowdsec-config:/etc/crowdsec
+      - crowdsec-data:/var/lib/crowdsec/data
+      - app:/plex:ro
+    # Points CrowdSec at Plex's log file, then starts it as normal. Plex's "debug logging" setting must stay on.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /etc/crowdsec/acquis.d
+        printf 'filenames:\n  - "/plex/Library/Application Support/Plex Media Server/Logs/Plex Media Server.log"\nlabels:\n  type: plex\n' > /etc/crowdsec/acquis.d/plex.yaml
+        exec /bin/bash /docker_start.sh
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    environment:
+      COLLECTIONS: andrebrait/plex
+      CUSTOM_HOSTNAME: Plex
+      ENROLL_INSTANCE_NAME: Plex
+      ENROLL_KEY: ${CROWDSEC_ENROLL_KEY:-}
+
 volumes:
   config:
   app:
+  crowdsec-config:
+  crowdsec-data:
   media:
     driver_opts:
       type: nfs 
