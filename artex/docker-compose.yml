@@ -41,7 +41,7 @@ services:
       ARTEX_PG_HOST: postgres
       ARTEX_PG_PORT: "5432"
       ARTEX_PG_USER: artex
-      ARTEX_PG_PASSWORD: ${POSTGRES_PASSWORD:?add it to .env}
+      ARTEX_PG_PASSWORD: ${POSTGRES_PASSWORD:?}
       ARTEX_PG_DBNAME: artex
       ARTEX_PG_SSLMODE: disable
       ARTEX_JWT_KEY_DIR: /app/keys
@@ -93,7 +93,7 @@ services:
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     environment:
       POSTGRES_USER: artex
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?add it to .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: artex
       POSTGRES_HOST_AUTH_METHOD: scram-sha-256
     volumes:
