@@ -1,5 +1,5 @@
 services:
-  backend:
+  server:
     image: 11notes/kms:1.0.3@sha256:a138e703a037c7e81e5e40bfa10fb9a9ec85ed3549e6680d0fbeafa65656fcd3
     env_file:
       - .env
@@ -16,10 +16,10 @@ services:
     labels:
       - autoheal=true
 
-  frontend:
+  webui:
     image: 11notes/kms-gui:1.0.3@sha256:f3d9365e634fb3f505b6b759c380ce09a6790e615e42a1587c37686fdf7ca1f7
     depends_on:
-      backend:
+      server:
         condition: service_healthy
         restart: true
     env_file:
