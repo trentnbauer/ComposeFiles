@@ -1,5 +1,6 @@
 # Fake services that log whoever pokes them. Nobody has a reason to connect, so CrowdSec bans an address on its first try.
-# Nothing is reachable from the internet until the router forwards a port here, for example WAN 22 to 10022 on this host.
+# Nothing is reachable from the internet until the router forwards ports to this host. One rule covers every service except SSH:
+# WAN and forward port 21,23,80,1433,3306,3389,5900,6379. SSH needs its own, WAN 22 to 10022, as this host's own SSH uses 22.
 # Forward straight from the router, not through Cloudflare, or every visitor has the same private address and is ignored.
 x-honeypot: &honeypot
   restart: unless-stopped
@@ -25,7 +26,7 @@ services:
     image: cowrie/cowrie:3.1.14@sha256:0e3237cd74b5f838b0e5ca7fbd12eb9667592b50ae66317f55d3a18227baea9e
     ports:
       - 10022:22   # SSH
-      - 10023:23   # Telnet
+      - 23:23   # Telnet
     environment:
       COWRIE_HONEYPOT_HOSTNAME: files01
       COWRIE_HONEYPOT_LOG_PATH: /logs
@@ -44,13 +45,13 @@ services:
     <<: *honeypot
     image: thinkst/opencanary:0.9.10@sha256:4e51338e3b6e349652b0604be656d9b8fc1cde2cd40409b2e956f1da3eb673a1
     ports:
-      - 10021:21   # FTP
-      - 10080:80   # web
-      - 11433:1433   # Microsoft SQL
-      - 13306:3306   # MySQL
-      - 13389:3389   # Remote Desktop
-      - 15900:5900   # VNC
-      - 16379:6379   # Redis
+      - 21:21   # FTP
+      - 80:80   # web
+      - 1433:1433   # Microsoft SQL
+      - 3306:3306   # MySQL
+      - 3389:3389   # Remote Desktop
+      - 5900:5900   # VNC
+      - 6379:6379   # Redis
     environment:
       HOME: /tmp
     volumes:
