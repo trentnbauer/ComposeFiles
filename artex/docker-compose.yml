@@ -1,5 +1,5 @@
 # ARTEX, an AI penetration tester: https://github.com/BaaRai/ARTEX. Only test systems you own or may test.
-# The runner controls Docker, so it has full control of this host. Keep the console off the internet.
+# The runner controls Docker, so it has full control of this host. Only publish the console behind a working Cloudflare login.
 # First visit: http://<host>:8787 asks for a setup token, which is in the artex container's log.
 # Update the four ARTEX images together, they must be the same version.
 x-defaults: &defaults
@@ -35,6 +35,12 @@ services:
     networks: [default, runner-net, capture-net]
     ports:
       - ${ARTEX_PORT:-8787}:8787
+    labels:
+      - dockflare.enable=true
+      - dockflare.0.hostname=${SUBDOMAIN}${DOMAIN}
+      - dockflare.0.service=http://localhost:${ARTEX_PORT:-8787}
+      - dockflare.0.access.policy=default_tld   # login comes from the wildcard application in Cloudflare Zero Trust
+      - dockflare.0.zonename=${DOMAIN}
     env_file:
       - .env
     environment:
