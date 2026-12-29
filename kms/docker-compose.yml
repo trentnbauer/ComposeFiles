@@ -62,7 +62,8 @@ services:
       # Lets failed logins through Cloudflare show the visitor's address, for CrowdSec. DockFlare connects from a private address.
       TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
     # iptables: drops everything from VPN users except KMS, whatever their own config or the UI says. If the rules fail, the VPN does not start.
-    # cf.cjs: uses Cloudflare's own visitor address, as X-Forwarded-For can be faked.
+    # hook.cjs: uses Cloudflare's own visitor address, as X-Forwarded-For can be faked. Also limits one-time links to 10 opens every
+    # 5 minutes in total, as wg-easy only picks from 1000 possible links per person, so they could be guessed while one is active.
     # The loop: prints the log as normal, and copies failed logins to a file for CrowdSec.
     command:
       - /bin/sh
@@ -70,16 +71,26 @@ services:
       - |
         iptables -t mangle -A PREROUTING -i wg0 -d 10.42.42.2 -p tcp --dport 1688 -j ACCEPT
         iptables -t mangle -A PREROUTING -i wg0 -j DROP
-        cat > /tmp/cf.cjs <<'EOF'
-        const { Server } = require('http'), emit = Server.prototype.emit;
-        Server.prototype.emit = function (type, req, ...rest) {
-          const ip = type === 'request' && req.headers['cf-connecting-ip'];
-          if (ip) req.headers['x-forwarded-for'] = ip;
-          return emit.call(this, type, req, ...rest);
+        cat > /tmp/hook.cjs <<'EOF'
+        const { Server } = require('http'), emit = Server.prototype.emit, opens = [];
+        Server.prototype.emit = function (type, req, res, ...rest) {
+          if (type === 'request') {
+            const ip = req.headers['cf-connecting-ip'], now = Date.now();
+            if (ip) req.headers['x-forwarded-for'] = ip;
+            if (/^[^?]*(c|%63)(n|%6e)(f|%66)[/]/i.test(req.url)) {
+              while (opens[0] < now - 300000) opens.shift();
+              if (opens.length >= 10) {
+                res.writeHead(429, { 'Retry-After': '300' });
+                return res.end('Too many attempts. Try again in 5 minutes.');
+              }
+              opens.push(now);
+            }
+          }
+          return emit.call(this, type, req, res, ...rest);
         };
         EOF
         : > /logs/auth.log
-        exec /usr/bin/dumb-init sh -c 'node -r /tmp/cf.cjs server/index.mjs 2>&1 | while IFS= read -r line; do
+        exec /usr/bin/dumb-init sh -c 'node -r /tmp/hook.cjs server/index.mjs 2>&1 | while IFS= read -r line; do
           printf "%s\n" "$$line"
           case "$$line" in "Security failure:"*) printf "%s\n" "$$line" >> /logs/auth.log;; esac
         done'
@@ -111,6 +122,12 @@ services:
       - dfgeneric.0.service=http://${HOSTNAME:-localhost}:${WG_WEBPORT:-51821}
       - dfgeneric.0.access.policy=${CFPOLICY:-default_tld}
       - dfgeneric.0.zonename=${WG_DOMAIN}
+      # One-time links (/cnf/...) skip the Cloudflare login. Everything else on this hostname still needs it.
+      - dfgeneric.1.hostname=${WG_SUBDOMAIN}${WG_DOMAIN}
+      - dfgeneric.1.path=/cnf
+      - dfgeneric.1.service=http://${HOSTNAME:-localhost}:${WG_WEBPORT:-51821}
+      - dfgeneric.1.access.policy=bypass
+      - dfgeneric.1.zonename=${WG_DOMAIN}
 
   # Watches the WireGuard UI for password, 2FA and one-time link guessing. It only alerts, as there is no bouncer in this stack.
   crowdsec:
