@@ -1,7 +1,9 @@
 # ARTEX, an AI penetration tester: https://github.com/BaaRai/ARTEX. Only test systems you own or may test.
-# The runner controls Docker, so it has full control of this host. Only publish the console behind a working Cloudflare login.
+# Only publish the console behind a working Cloudflare login.
 # First visit: http://<host>:8787 asks for a setup token, which is in the artex container's log.
-# Update the four ARTEX images together, they must be the same version.
+#
+# Runs without ARTEX's own sandbox: that needs control of Docker and no-new-privileges, which breaks with Docker from snap.
+# The AI runs its commands inside the artex container instead, and the firewall service limits what it can reach.
 x-defaults: &defaults
   restart: unless-stopped
   logging:
@@ -11,30 +13,62 @@ x-defaults: &defaults
       max-file: "3"
 
 services:
-  # These two stop straight away. They only download the images that the runner uses, as it can't download them itself.
-  artex-worker:
-    image: &worker ghcr.io/baarai/artex-worker:0.7.2@sha256:a245e0c91c412c9bfdd0f19052f7f6a212775a9ab752344a97e852eaf0dd78b8
-    restart: "no"
-    network_mode: none
-    entrypoint: ["true"]
-  artex-egress-proxy:
-    image: &egress ghcr.io/baarai/artex-egress-proxy:0.7.2@sha256:dfbdeed180e0cbf67d42f95c02927eb2efbb1a1ceccc83e1826301bdb1393540
-    restart: "no"
-    network_mode: none
-    entrypoint: ["true"]
+  # ARTEX uses this container's network. Private addresses, this host included, are blocked unless they are in ARTEX_TARGETS.
+  # The internet stays open, as ARTEX needs it for a hosted AI model.
+  firewall:
+    <<: *defaults
+    image: alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+    init: true
+    cap_add: [NET_ADMIN]
+    ports:
+      - ${ARTEX_PORT:-8787}:8787
+    environment:
+      ARTEX_TARGETS: ${ARTEX_TARGETS:-}   # what ARTEX may test, such as 10.0.0.50,10.0.0.60. Add a local AI server here too.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        apk add --no-cache iptables
+        gateway=$$(ip -4 route show default | awk '{print $$3; exit}')
+        subnet=$$(ip -4 route show dev eth0 | awk '$$1 ~ /\// {print $$1; exit}')
+        if [ -e /proc/net/if_inet6 ]; then
+          ip6tables -P OUTPUT DROP   # only IPv4 is used
+          ip6tables -A OUTPUT -o lo -j ACCEPT
+        fi
+        iptables -F OUTPUT
+        iptables -A OUTPUT -o lo -j ACCEPT
+        iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+        [ -z "$$ARTEX_TARGETS" ] || iptables -A OUTPUT -d "$$ARTEX_TARGETS" -j ACCEPT
+        iptables -A OUTPUT -d "$$gateway" -j REJECT   # this host
+        iptables -A OUTPUT -d "$$subnet" -j ACCEPT   # the database
+        for range in 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 10.0.0.0/8; do
+          iptables -A OUTPUT -d "$$range" -j REJECT
+        done
+        echo "Firewall is up. ARTEX may test: $${ARTEX_TARGETS:-nothing on your network yet, set ARTEX_TARGETS in .env}"
+        exec nc -lk -s 127.0.0.1 -p 8799 -e true   # tells ARTEX that the rules are in place
+    # The last rule added, so ARTEX only starts once all of them are in place
+    healthcheck:
+      test: ["CMD", "iptables", "-C", "OUTPUT", "-d", "10.0.0.0/8", "-j", "REJECT"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   artex:
     <<: *defaults
     image: ghcr.io/baarai/artex:0.7.2@sha256:0ce5e399e215a98cc071cca93f26eeb44fbcf2636aad65e6566e7b35770e3dae
-    security_opt: [no-new-privileges:true]
+    network_mode: service:firewall
+    # Waits for the firewall here too, as Docker ignores depends_on after a reboot
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        until (exec 3<>/dev/tcp/127.0.0.1/8799) 2>/dev/null; do sleep 1; done
+        exec /app/start.sh -addr :8787 -proxy :8788
     depends_on:
       postgres:
         condition: service_healthy
-      artex-runner:
+      firewall:
         condition: service_healthy
-    networks: [default, runner-net, capture-net]
-    ports:
-      - ${ARTEX_PORT:-8787}:8787
     labels:
       - dockflare.enable=true
       - dockflare.0.hostname=${SUBDOMAIN}${DOMAIN}
@@ -51,9 +85,7 @@ services:
       ARTEX_PG_DBNAME: artex
       ARTEX_PG_SSLMODE: disable
       ARTEX_JWT_KEY_DIR: /app/keys
-      ARTEX_SANDBOX: required   # agents only run commands in throwaway containers
-      ARTEX_RUNNER_URL: http://artex-runner:8789
-      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?add it to .env}
+      ARTEX_SANDBOX: "off"
     volumes:
       - data:/app/data
       # Back this up with the database, the saved API keys can't be read without it
@@ -64,43 +96,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 2m
-
-  # Starts a worker and an egress proxy container for each task
-  artex-runner:
-    <<: *defaults
-    image: ghcr.io/baarai/artex-runner:0.7.2@sha256:8817f93d55d30b6e2d87da41e1e45be9d0063896c19af8e9676e1f4afaa60cee
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
-    cap_add: [CHOWN]
-    depends_on:
-      artex-worker:
-        condition: service_completed_successfully
-      artex-egress-proxy:
-        condition: service_completed_successfully
-    networks: [runner-net]
-    # The runner passes folders on to the containers it starts, so it has to know where Docker keeps the data volume
-    entrypoint:
-      - /bin/sh
-      - -ec
-      - |
-        dir=$$(curl -fsS --unix-socket /var/run/docker.sock http://localhost/volumes/artex-data | sed -n 's/.*"Mountpoint":"\([^"]*\)".*/\1/p')
-        [ -n "$$dir" ] || { echo "Could not find the artex-data volume"; exit 1; }
-        mkdir -p /app/data/tasks /app/data/egress-audit
-        export ARTEX_HOST_WORKSPACE_ROOT="$$dir/tasks" ARTEX_HOST_AUDIT_ROOT="$$dir/egress-audit"
-        exec /usr/local/bin/artex-runner
-    environment:
-      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?add it to .env}
-      ARTEX_WORKER_IMAGE: *worker
-      ARTEX_EGRESS_PROXY_IMAGE: *egress
-      ARTEX_CAPTURE_UPSTREAM: artex:8788
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - data:/app/data
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS -H \"Authorization: Bearer $$ARTEX_RUNNER_TOKEN\" http://127.0.0.1:8789/v1/health"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
 
   postgres:
     <<: *defaults
@@ -118,18 +113,7 @@ services:
       timeout: 3s
       retries: 10
 
-networks:
-  runner-net:
-    internal: true
-  # The runner looks these two up by name
-  egress-net:
-    name: egress-net
-  capture-net:
-    name: capture-net
-    internal: true
-
 volumes:
   pgdata:
   keys:
   data:
-    name: artex-data   # the runner looks it up by this name
