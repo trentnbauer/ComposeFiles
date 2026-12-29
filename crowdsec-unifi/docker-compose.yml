@@ -49,7 +49,7 @@ services:
       crowdsec:
         condition: service_healthy
     # Reads CROWDSEC_MACHINE_ID, CROWDSEC_MACHINE_PASSWORD and MAX_DECISIONS from .env. It stops importing once
-    # CrowdSec holds MAX_DECISIONS bans, counting the community blocklist (about 15000), so allow for both.
+    # CrowdSec holds MAX_DECISIONS bans, counting the community blocklist. Keep it low (4000), as a high number can overfill the gateway.
     env_file:
       - .env
     environment:
