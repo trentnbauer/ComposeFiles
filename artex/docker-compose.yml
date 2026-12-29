@@ -55,10 +55,9 @@ services:
       ARTEX_RUNNER_URL: http://artex-runner:8789
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?add it to .env}
     volumes:
-      # Folders, not Docker volumes: the runner can only pass folders on to the containers it starts.
-      # Back up keys/ with the database, the saved API keys can't be read without it.
-      - /opt/artex/data:/app/data
-      - /opt/artex/keys:/app/keys
+      - data:/app/data
+      # Back this up with the database, the saved API keys can't be read without it
+      - keys:/app/keys
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8787/api/health"]
       interval: 30s
@@ -79,6 +78,16 @@ services:
       artex-egress-proxy:
         condition: service_completed_successfully
     networks: [runner-net]
+    # The runner passes folders on to the containers it starts, so it has to know where Docker keeps the data volume
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        dir=$$(curl -fsS --unix-socket /var/run/docker.sock http://localhost/volumes/artex-data | sed -n 's/.*"Mountpoint":"\([^"]*\)".*/\1/p')
+        [ -n "$$dir" ] || { echo "Could not find the artex-data volume"; exit 1; }
+        mkdir -p /app/data/tasks /app/data/egress-audit
+        export ARTEX_HOST_WORKSPACE_ROOT="$$dir/tasks" ARTEX_HOST_AUDIT_ROOT="$$dir/egress-audit"
+        exec /usr/local/bin/artex-runner
     environment:
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?add it to .env}
       ARTEX_WORKER_IMAGE: *worker
@@ -86,8 +95,7 @@ services:
       ARTEX_CAPTURE_UPSTREAM: artex:8788
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - /opt/artex/data/tasks:/app/data/tasks
-      - /opt/artex/data/egress-audit:/app/data/egress-audit
+      - data:/app/data
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS -H \"Authorization: Bearer $$ARTEX_RUNNER_TOKEN\" http://127.0.0.1:8789/v1/health"]
       interval: 5s
@@ -122,3 +130,6 @@ networks:
 
 volumes:
   pgdata:
+  keys:
+  data:
+    name: artex-data   # the runner looks it up by this name
