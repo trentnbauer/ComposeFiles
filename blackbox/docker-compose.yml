@@ -1,0 +1,27 @@
+# The Blackbox agents are part of the all stack, not this one.
+services:
+  server:
+    image: ghcr.io/maxjb-xyz/blackbox-server:0.6.0@sha256:6e832349125b99de6e73d9164edf747b8527665f36a34de77fb47c56899867e7
+    restart: unless-stopped
+    ports:
+      - ${PORT:-8080}:8080
+    volumes:
+      - blackbox-data:/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    env_file:
+      - .env
+    labels:
+      - autoheal=true
+      - dfgeneric.enable=${CFTUNNEL:-true}
+      - dfgeneric.0.hostname=${CFSUBDOMAIN}${CFDOMAIN}
+      - dfgeneric.0.service=http://${HOSTNAME:-localhost}:${PORT:-8080}
+      - dfgeneric.0.access.policy=${CFPOLICY:-default_tld}
+      - dfgeneric.0.name=Blackbox
+      - dfgeneric.0.zonename=${CFDOMAIN}
+      - dfgeneric.0.path=${CFURLPATH:-}/
+volumes:
+  blackbox-data:
