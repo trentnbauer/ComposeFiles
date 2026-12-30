@@ -55,7 +55,7 @@ services:
 
   artex:
     <<: *defaults
-    image: ghcr.io/baarai/artex:0.7.2@sha256:0ce5e399e215a98cc071cca93f26eeb44fbcf2636aad65e6566e7b35770e3dae
+    image: ghcr.io/baarai/artex:v0.7.3@sha256:a9a5ea8c11bc9c6aa82304a7c73915e1f1a1a0934ac78d1eae748e8ac181351a
     network_mode: service:firewall
     # Waits for the firewall here too, as Docker ignores depends_on after a reboot
     entrypoint:
