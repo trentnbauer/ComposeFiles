@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/bifrost0x/webssh:2.7.0@sha256:1a9ac06d0aca3e88bb8f48d0395b8f87e39d33cb2f19be437cca2b8e193aa5d2
+    image: ghcr.io/bifrost0x/webssh:3.3.1@sha256:ab3133ad32a6525d9b3ff6c31f24f73681e888a3d2b813139199f52a884138ea
     ports:
       - ${WEBPORT:-5000}:5000
     restart: unless-stopped
