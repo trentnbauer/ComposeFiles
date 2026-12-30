@@ -1,0 +1,11 @@
+services:
+  codes:
+    restart: always
+    volumes:
+      - autoshift:/autoshift/data
+    image: fabianschweinfurth/autoshift:48a183a@sha256:f0f40f82c51658f41a4a1a0aa10c81358f907d10176c566fa8ba88f05c14f795
+    command: schedule
+    env_file:
+      - .env
+volumes:
+  autoshift:

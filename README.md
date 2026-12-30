@@ -43,6 +43,7 @@ The guides walk through setting these up, including the `.env` values. To see ho
 | --- | --- | --- |
 | [kms](kms/docker-compose.yml) | KMS server, with a WireGuard VPN that only reaches the KMS server | [Guide](https://www.trentbauer.com/guides/installation-guides/kms) |
 | [webssh](webssh/docker-compose.yml) | SSH and SFTP from your browser | [GitHub](https://github.com/bifrost0x/webssh) |
+| [autoshift](autoshift/docker-compose.yml) | Redeems Gearbox SHiFT codes for you, for games like Borderlands | [Guide](https://www.trentbauer.com/guides/other-guides/gearbox-shift-codes) |
 
 ### Monitoring and maintenance
 
