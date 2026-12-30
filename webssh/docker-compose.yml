@@ -1,0 +1,51 @@
+services:
+  app:
+    image: ghcr.io/bifrost0x/webssh:2.7.0@sha256:1a9ac06d0aca3e88bb8f48d0395b8f87e39d33cb2f19be437cca2b8e193aa5d2
+    ports:
+      - ${WEBPORT:-5000}:5000
+    restart: unless-stopped
+    stop_grace_period: 40s
+    environment:
+      DEPLOYMENT_PROFILE: ${DEPLOYMENT_PROFILE:-homelab}
+      CORS_ORIGINS: https://${CFSUBDOMAIN}${CFDOMAIN}${CFURLPATH}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-1}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      BLOCK_INTERNAL_SSH: ${BLOCK_INTERNAL_SSH:-true}
+      TMUX_ENABLED: ${TMUX_ENABLED:-true}
+      TMUX_DEFAULT: ${TMUX_DEFAULT:-true}
+      # SECRET_KEY auto-generated and persisted to the data volume on first start
+      # === Passkeys (WebAuthn) ===
+      WEBAUTHN_ENABLED: ${WEBAUTHN_ENABLED:-true}
+      WEBAUTHN_RP_ID: ${CFSUBDOMAIN}${CFDOMAIN}
+      WEBAUTHN_RP_NAME: ${WEBAUTHN_RP_NAME:-WebSSH}
+      WEBAUTHN_ORIGIN: https://${CFSUBDOMAIN}${CFDOMAIN}
+      # === OIDC (Google) ===
+      OIDC_ENABLED: ${OIDC_ENABLED:-true}
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://accounts.google.com}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID}
+      OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
+      OIDC_ALLOWED_SUBJECTS: ${OIDC_ALLOWED_SUBJECTS:-}
+      OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
+      OIDC_LOGIN_RATE_LIMIT: ${OIDC_LOGIN_RATE_LIMIT:-10 per minute}
+      OIDC_REDIRECT_URI: https://${CFSUBDOMAIN}${CFDOMAIN}/oidc/callback
+    volumes:
+      - data:/app/data
+      - secrets:/run/secrets:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      - autoheal=true
+      - dfgeneric.enable=${CFTUNNEL:-true}
+      - dfgeneric.0.hostname=${CFSUBDOMAIN}${CFDOMAIN}
+      - dfgeneric.0.service=http://${HOSTNAME:-localhost}:${WEBPORT:-5000}
+      - dfgeneric.0.access.policy=${CFPOLICY:-default_tld}
+      - dfgeneric.0.access.name=${CFACCESSNAME:-WebSSH}
+      - dfgeneric.0.access.session_duration=${CFDURATION:-2h}
+      - dfgeneric.0.zonename=${CFDOMAIN}
+      - dfgeneric.0.path=${CFURLPATH:-}
+volumes:
+  data:
+  secrets:
