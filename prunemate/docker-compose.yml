@@ -1,0 +1,30 @@
+services:
+  app:
+    image: anoniemerd/prunemate:2.0.0@sha256:e18233c23046fc5632617f8d13750897b001b20dc1c78693131ea2955208f0c6
+    restart: unless-stopped
+    ports:
+      - ${WEBPORT:-8080}:8080
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - logs:/var/log
+      - config:/config
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      - PRUNEMATE_TZ=${TZ:-Australia/Melbourne}
+      - PRUNEMATE_TIME_24H=false # false for 12-hour format (AM/PM)
+    env_file:
+      - .env
+    labels:
+      - dfgeneric.enable=${CFTUNNEL:-true}
+      - dfgeneric.0.hostname=${CFSUBDOMAIN}${CFDOMAIN}
+      - dfgeneric.0.service=http://${HOSTNAME:-localhost}:${WEBPORT:-8080}
+      - dfgeneric.0.access.policy=${CFPOLICY:-default_tld} # default_tld, authenticate, bypass
+      - dfgeneric.0.zonename=${CFDOMAIN}
+      - dfgeneric.0.path=${CFURLPATH:-}
+volumes:
+  logs:
+  config:
