@@ -1,6 +1,6 @@
 # Fake services that log whoever pokes them. Nobody has a reason to connect, so CrowdSec bans an address on its first try.
 # Nothing is reachable from the internet until the router forwards ports to this host. One rule covers every service except SSH:
-# WAN and forward port 21,23,80,1433,3306,3389,5900,6379. SSH needs its own, WAN 22 to 10022, as this host's own SSH uses 22.
+# WAN and forward port 21,23,80,1433,3306,3389,5900,6379,25565. SSH needs its own, WAN 22 to 10022, as this host's own SSH uses 22.
 # Forward straight from the router, not through Cloudflare, or every visitor has the same private address and is ignored.
 x-honeypot: &honeypot
   restart: unless-stopped
@@ -40,7 +40,7 @@ services:
       - /cowrie/cowrie-git/var:size=64m,uid=999,gid=999,noexec   # files attackers upload, wiped on restart
       - /tmp:size=16m,uid=999,gid=999,noexec
 
-  # Fake file, web, database and remote desktop servers. No login ever works.
+  # Fake file, web, database, remote desktop and Minecraft servers. No login ever works.
   opencanary:
     <<: *honeypot
     image: thinkst/opencanary:0.9.10@sha256:4e51338e3b6e349652b0604be656d9b8fc1cde2cd40409b2e956f1da3eb673a1
@@ -52,13 +52,15 @@ services:
       - 3389:3389   # Remote Desktop
       - 5900:5900   # VNC
       - 6379:6379   # Redis
+      - 25565:25565   # Minecraft
     environment:
       HOME: /tmp
     volumes:
       - logs:/logs
     tmpfs:
       - /tmp:size=16m,uid=999,gid=999,noexec
-    # OpenCanary only logs visits to its login page. honeypot.tac also logs requests for pages that don't exist, such as /.env.
+    # honeypot.tac adds two things OpenCanary lacks: it logs requests for pages that don't exist, such as /.env,
+    # and it runs a fake Minecraft server that shows up in the server list, then turns away anyone who tries to join.
     entrypoint:
       - /bin/sh
       - -ec
@@ -92,6 +94,115 @@ services:
             return render(self, request)
         Error.render = log_and_render
         exec(open("/opencanary/.venv/bin/opencanary.tac").read())
+
+        import json, struct
+        from twisted.internet.protocol import Factory, Protocol
+        from twisted.protocols.policies import TimeoutMixin
+        from opencanary.modules import CanaryService
+
+        STATUS = {
+            "version": {"name": "1.21.8", "protocol": 772},
+            "players": {"max": 20, "online": 3},
+            "description": {"text": "A Minecraft Server"},
+        }
+
+        def read_varint(data, pos=0):
+            value = 0
+            for shift in range(0, 35, 7):
+                value |= (data[pos] & 127) << shift
+                pos += 1
+                if data[pos - 1] < 128:
+                    return value, pos
+            raise ValueError("number too long")
+
+        def varint(value):
+            out = b""
+            while value > 127:
+                out += bytes([value & 127 | 128])
+                value >>= 7
+            return out + bytes([value])
+
+        class Minecraft(Protocol, TimeoutMixin):
+            buffer = b""
+            state = 0   # 0 new, 1 server list, 2 joining
+            logged = False
+
+            def connectionMade(self):
+                self.setTimeout(10)   # for the whole visit, never extended
+                here, visitor = self.transport.getHost(), self.transport.getPeer()   # not available once the visitor leaves
+                self.address = {"dst_host": here.host, "dst_port": here.port, "src_host": visitor.host, "src_port": visitor.port}
+
+            # One line per visit, so visits are counted once
+            def record(self, action, **extra):
+                if not self.logged:
+                    self.logged = True
+                    self.factory.log({"ACTION": action, **extra}, logtype=self.factory.logger.LOG_USER_0, **self.address)
+
+            def reply(self, packet_id, body):
+                self.transport.write(varint(len(body) + 1) + bytes([packet_id]) + body)
+
+            def reply_json(self, value):
+                text = json.dumps(value).encode()
+                self.reply(0, varint(len(text)) + text)
+
+            def dataReceived(self, data):
+                self.buffer += data
+                try:
+                    if self.state == 0 and self.buffer[0] == 0xFE:
+                        return self.old_ping()
+                    while not self.transport.disconnecting:
+                        try:
+                            size, start = read_varint(self.buffer)
+                        except IndexError:
+                            return
+                        if not 0 < size <= 2048:
+                            raise ValueError("not a Minecraft packet")
+                        if len(self.buffer) < start + size:
+                            return
+                        packet, self.buffer = self.buffer[start:start + size], self.buffer[start + size:]
+                        self.packet(packet[0], packet[1:])
+                except (ValueError, IndexError):
+                    self.record("Not a Minecraft client")
+                    self.transport.loseConnection()
+
+            def packet(self, packet_id, body):
+                if self.state == 0 and packet_id == 0:
+                    pos = read_varint(body)[1]
+                    size, pos = read_varint(body, pos)
+                    self.state = min(read_varint(body, pos + size + 2)[0], 2)
+                elif self.state == 1 and packet_id == 0:
+                    self.record("Server list ping")
+                    self.reply_json(STATUS)
+                elif self.state == 1 and packet_id == 1:
+                    self.record("Server list ping")
+                    self.reply(1, body[:8])
+                    self.transport.loseConnection()
+                elif self.state == 2 and packet_id == 0:
+                    size, pos = read_varint(body)
+                    self.record("Tried to join", USERNAME=body[pos:pos + min(size, 16)].decode(errors="replace"))
+                    self.reply_json({"text": "You are not white-listed on this server!"})
+                    self.transport.loseConnection()
+                else:
+                    raise ValueError("unexpected packet")
+
+            # Clients older than 1.7
+            def old_ping(self):
+                self.record("Server list ping")
+                fields = ["\xa71", "127", STATUS["version"]["name"], STATUS["description"]["text"], "3", "20"]
+                text = "\0".join(fields)
+                self.transport.write(b"\xff" + struct.pack(">H", len(text)) + text.encode("utf-16-be"))
+                self.transport.loseConnection()
+
+            def connectionLost(self, reason):
+                self.setTimeout(None)
+                self.record("Connected only")
+
+        class CanaryMinecraft(CanaryService, Factory):
+            NAME = "minecraft"
+            protocol = Minecraft
+            port = 25565
+
+        start_mod(application, CanaryMinecraft)
         EOF
         exec twistd -noy /tmp/honeypot.tac --pidfile=
 
