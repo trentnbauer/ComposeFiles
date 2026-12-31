@@ -61,8 +61,7 @@ services:
       - /tmp:size=16m,uid=999,gid=999,noexec
     # honeypot.tac adds two things OpenCanary lacks: it logs requests for pages that don't exist, such as /.env,
     # and it runs a fake Minecraft server that shows up in the server list, then turns away anyone who tries to join.
-    # Minecraft sends the address the player typed. Scanners work through bare IPs, so a visit that used a DNS name is
-    # logged as a player and CrowdSec doesn't ban it.
+    # Real players and Minecraft scanners look the same, so anything that speaks Minecraft is logged but never banned.
     entrypoint:
       - /bin/sh
       - -ec
@@ -129,6 +128,7 @@ services:
             state = 0   # 0 new, 1 server list, 2 joining
             logged = False
             host = ""   # the address the player typed
+            player = False   # True once the visitor has spoken Minecraft
 
             def connectionMade(self):
                 self.setTimeout(10)   # for the whole visit, never extended
@@ -141,9 +141,7 @@ services:
                     self.logged = True
                     if self.host:
                         action += " at " + self.host
-                    last = self.host.rpartition(".")[2]
-                    player = "." in self.host and ":" not in self.host and not last.isdigit()
-                    self.factory.log({"ACTION": action, "PLAYER": player, **extra}, logtype=self.factory.logger.LOG_USER_0, **self.address)
+                    self.factory.log({"ACTION": action, "PLAYER": self.player, **extra}, logtype=self.factory.logger.LOG_USER_0, **self.address)
 
             def reply(self, packet_id, body):
                 self.transport.write(varint(len(body) + 1) + bytes([packet_id]) + body)
@@ -182,6 +180,7 @@ services:
                     size, pos = read_varint(body, pos)
                     self.set_host(body[pos:pos + size].decode(errors="replace"))
                     self.state = min(read_varint(body, pos + size + 2)[0], 2)
+                    self.player = self.state > 0
                 elif self.state == 1 and packet_id == 0:
                     self.record("Server list ping")
                     self.reply_json(STATUS)
@@ -199,6 +198,7 @@ services:
 
             # Clients older than 1.7, and newer ones when the normal ping fails. Only 1.6 and later send the address.
             def old_ping(self):
+                self.player = self.buffer in (b"\xfe", b"\xfe\x01") or self.buffer.startswith(b"\xfe\x01\xfa")
                 size = int.from_bytes(self.buffer[30:32], "big")
                 self.set_host(self.buffer[32:32 + size * 2].decode("utf-16-be", "replace"))
                 self.record("Server list ping")
