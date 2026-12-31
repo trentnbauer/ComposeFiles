@@ -1,0 +1,86 @@
+# Blocks the addresses your CrowdSec engines have banned, in the firewall of the Linux host this runs on. Deploy one copy per host.
+# Covers every port on the host, including ports published by Docker. It can't block visitors who come through a Cloudflare tunnel,
+# as they never connect to this host themselves. Don't run it on the honeypot's host, or repeat visitors won't be logged.
+services:
+  blocker:
+    image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    restart: unless-stopped
+    network_mode: host   # the rules must go in the host's own firewall
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]   # NET_ADMIN for the firewall, the rest to install packages
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ENGINES: ${ENGINES:?}   # addresses of the CrowdSec engines, separated by spaces, such as http://10.0.0.5:18082
+      # Must match CROWDSEC_BOUNCER_KEY in each engine's stack. To change it later, first run `cscli bouncers delete blocker` in each engine.
+      KEY: ${CROWDSEC_BOUNCER_KEY:?}
+    # Home addresses, and replies to connections this host made, are always let through. So a bad ban can't lock you out or cut the host off.
+    # Bans arrive within about 30 seconds. If an engine stops answering, its last bans stay for 4 hours. Stopping the container removes every block.
+    # shortcut: IPv4 only; add a second table for IPv6 if a host is ever reachable over it.
+    entrypoint:
+      - /bin/bash
+      - -euc
+      - |
+        export DEBIAN_FRONTEND=noninteractive
+        until { nft -v && curl -V && jq -V; } >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq --no-install-recommends nftables curl jq ca-certificates >/dev/null; }; do
+          echo "Could not install packages, trying again"; sleep 10
+        done
+        trap 'nft delete table ip crowdsec; exit 0' TERM INT
+        nft -f - <<'EOF'
+        table ip crowdsec
+        delete table ip crowdsec
+        table ip crowdsec {
+          set banned { type ipv4_addr; flags interval, timeout; auto-merge; timeout 4h; }
+          chain incoming {
+            type filter hook prerouting priority mangle;
+            ct direction reply accept
+            ip saddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } accept
+            ip saddr @banned counter drop
+          }
+        }
+        EOF
+        mkdir -p /tmp/bans
+        # Anything that isn't a plain address, or a range of /16 or smaller, is ignored
+        octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+        address="($$octet\.){3}$$octet(/(1[6-9]|2[0-9]|3[0-2]))?"
+        last=""
+        loops=0
+        while true; do
+          status="" errors="" n=0
+          for engine in $$ENGINES; do
+            n=$$((n + 1))
+            if error=$$(curl -fsS -m 10 -o /tmp/answer -H "X-Api-Key: $$KEY" "$$engine/v1/decisions/stream?startup=true&scopes=ip,range" 2>&1) &&
+              error=$$(jq -r '.new // [] | .[] | select(.type == "ban") | .value' /tmp/answer 2>&1 >/tmp/values); then
+              grep -xE "$$address" /tmp/values > /tmp/bans/$$n || true
+              status="$$status$$engine connected. "
+            else
+              status="$$status$$engine NOT ANSWERING. "
+              errors="$$errors$$error "
+            fi
+          done
+          [ "$$status" = "$$last" ] || echo "$$status$$errors"
+          last=$$status
+          find /tmp/bans -type f -mmin -240 -exec cat {} + | sort -u > /tmp/all
+          {
+            echo 'flush set ip crowdsec banned'
+            [ ! -s /tmp/all ] || echo "add element ip crowdsec banned { $$(paste -sd, /tmp/all) }"
+          } > /tmp/rules
+          if nft -f /tmp/rules && [ -z "$$errors" ]; then touch /tmp/updated; fi
+          # Every 10 minutes or so, show that it works
+          if [ $$((loops % 20)) -eq 0 ]; then
+            echo "Blocking $$(wc -l < /tmp/all) addresses, $$(nft list chain ip crowdsec incoming | sed -n 's/.*packets \([0-9]*\).*/\1/p') packets dropped so far"
+          fi
+          loops=$$((loops + 1))
+          sleep 30 & wait $$!
+        done
+    # Unhealthy when an engine hasn't answered for 3 minutes
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/updated -mmin -3 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 2m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
