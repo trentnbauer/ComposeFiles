@@ -51,6 +51,8 @@ services:
     environment:
       DISABLE_LOCAL_API: "false"
       CUSTOM_HOSTNAME: "Frames"
+      # Key for the crowdsec-blocker stack, which blocks this engine's bans in each server's firewall
+      BOUNCER_KEY_blocker: ${CROWDSEC_BOUNCER_KEY:-}
       METRICS_PORT: "6060"
       COLLECTIONS: crowdsecurity/nginx
     env_file:

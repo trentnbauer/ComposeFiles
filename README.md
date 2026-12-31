@@ -32,6 +32,7 @@ The guides walk through setting these up, including the `.env` values. To see ho
 | Stack | What it does | More info |
 | --- | --- | --- |
 | [crowdsec-web-ui](crowdsec-web-ui/docker-compose.yml) | Dashboard for your CrowdSec engines | [Guide](https://www.trentbauer.com/guides/installation-guides/crowdsec/web-ui) |
+| [crowdsec-blocker](crowdsec-blocker/docker-compose.yml) | Blocks the addresses your CrowdSec engines ban, in the firewall of each Linux server you run it on | [CrowdSec docs](https://docs.crowdsec.net/u/bouncers/intro) |
 | [crowdsec-unifi](crowdsec-unifi/docker-compose.yml) | CrowdSec for a UniFi gateway | [Guide](https://www.trentbauer.com/guides/installation-guides/crowdsec/unifi) |
 | [honeypot](honeypot/docker-compose.yml) | Fake services that log and ban whoever connects. Run it on its own isolated host | [Guide](https://www.trentbauer.com/guides/installation-guides/honeypot) |
 | [honeypot-dashboard](honeypot-dashboard/docker-compose.yml) | Shows the honeypot's logs in Grafana | [Guide](https://www.trentbauer.com/guides/installation-guides/honeypot) |
@@ -70,6 +71,7 @@ Keep your `.env` files out of public repos, as they hold your passwords.
 
 - **Cloudflare:** labels starting with `dockflare.` or `dfgeneric.` publish a stack through a Cloudflare tunnel with [DockFlare](https://www.trentbauer.com/guides/other-guides/cloudflare/dockflare-tunnel-management). They do nothing if you don't run DockFlare
 - **Ports:** `frames` and `garage` use the same CrowdSec ports (18080 and 16060). Change one if you run both on the same host
+- **CrowdSec blocking:** an engine only decides who to ban. Set the same `CROWDSEC_BOUNCER_KEY` in its `.env` and in `crowdsec-blocker` to have those bans enforced
 - **Updates:** images are pinned to a version and digest, so a stack only updates when its compose file changes. See [Container Updates](https://www.trentbauer.com/guides/installation-guides/gitops/managing-your-production-compose-files)
 - **Do it yourself:** [Share your compose files](https://www.trentbauer.com/guides/installation-guides/gitops/share-your-compose-files) explains how I keep this repo public and my `.env` files private
 
