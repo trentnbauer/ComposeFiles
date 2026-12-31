@@ -61,6 +61,8 @@ services:
       - /tmp:size=16m,uid=999,gid=999,noexec
     # honeypot.tac adds two things OpenCanary lacks: it logs requests for pages that don't exist, such as /.env,
     # and it runs a fake Minecraft server that shows up in the server list, then turns away anyone who tries to join.
+    # Minecraft sends the address the player typed. Scanners work through bare IPs, so a visit that used a DNS name is
+    # logged as a player and CrowdSec doesn't ban it.
     entrypoint:
       - /bin/sh
       - -ec
@@ -126,6 +128,7 @@ services:
             buffer = b""
             state = 0   # 0 new, 1 server list, 2 joining
             logged = False
+            host = ""   # the address the player typed
 
             def connectionMade(self):
                 self.setTimeout(10)   # for the whole visit, never extended
@@ -136,7 +139,11 @@ services:
             def record(self, action, **extra):
                 if not self.logged:
                     self.logged = True
-                    self.factory.log({"ACTION": action, **extra}, logtype=self.factory.logger.LOG_USER_0, **self.address)
+                    if self.host:
+                        action += " at " + self.host
+                    last = self.host.rpartition(".")[2]
+                    player = "." in self.host and ":" not in self.host and not last.isdigit()
+                    self.factory.log({"ACTION": action, "PLAYER": player, **extra}, logtype=self.factory.logger.LOG_USER_0, **self.address)
 
             def reply(self, packet_id, body):
                 self.transport.write(varint(len(body) + 1) + bytes([packet_id]) + body)
@@ -165,10 +172,15 @@ services:
                     self.record("Not a Minecraft client")
                     self.transport.loseConnection()
 
+            # Modded clients add more after a null, and some DNS names end in a dot
+            def set_host(self, text):
+                self.host = text.split("\0")[0].rstrip(".")[:255]
+
             def packet(self, packet_id, body):
                 if self.state == 0 and packet_id == 0:
                     pos = read_varint(body)[1]
                     size, pos = read_varint(body, pos)
+                    self.set_host(body[pos:pos + size].decode(errors="replace"))
                     self.state = min(read_varint(body, pos + size + 2)[0], 2)
                 elif self.state == 1 and packet_id == 0:
                     self.record("Server list ping")
@@ -185,8 +197,10 @@ services:
                 else:
                     raise ValueError("unexpected packet")
 
-            # Clients older than 1.7
+            # Clients older than 1.7, and newer ones when the normal ping fails. Only 1.6 and later send the address.
             def old_ping(self):
+                size = int.from_bytes(self.buffer[30:32], "big")
+                self.set_host(self.buffer[32:32 + size * 2].decode("utf-16-be", "replace"))
                 self.record("Server list ping")
                 fields = ["\xa71", "127", STATUS["version"]["name"], STATUS["description"]["text"], "3", "20"]
                 text = "\0".join(fields)
@@ -206,7 +220,7 @@ services:
         EOF
         exec twistd -noy /tmp/honeypot.tac --pidfile=
 
-  # Bans every address that touches a honeypot, for 4 hours. The ban only blocks anything where a bouncer reads this engine.
+  # Bans every address that touches a honeypot, except Minecraft players, for 4 hours. The ban only blocks anything where a bouncer reads this engine.
   crowdsec:
     image: crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42
     restart: unless-stopped
@@ -250,12 +264,14 @@ services:
             expression: "evt.Unmarshaled.hp.dst_port != nil ? string(int(evt.Unmarshaled.hp.dst_port)) : ''"
           - meta: http_path
             expression: evt.Unmarshaled.hp.logdata?.PATH ?? ''
+          - meta: player
+            expression: "evt.Unmarshaled.hp.logdata?.PLAYER == true ? 'yes' : 'no'"
         EOF
         cat > scenarios/honeypot.yaml <<'EOF'
         type: trigger
         name: trentnbauer/honeypot
         description: Connected to a honeypot
-        filter: evt.Meta.log_type == 'honeypot'
+        filter: evt.Meta.log_type == 'honeypot' && evt.Meta.player != 'yes'   # a Minecraft player, see opencanary above
         groupby: evt.Meta.source_ip
         blackhole: 1h
         labels:
