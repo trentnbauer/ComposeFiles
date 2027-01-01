@@ -31,6 +31,9 @@ services:
       app:
         condition: service_healthy
     entrypoint: ["/bin/bash", "/protection/config/start.sh"]
+    env_file:
+      - .env
+      - crowdsec.env
     environment:
       TZ: ${TZ:-Etc/UTC}
       CUSTOM_HOSTNAME: NotToday
