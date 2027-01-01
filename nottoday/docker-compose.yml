@@ -13,23 +13,8 @@ services:
     security_opt: ["no-new-privileges:${NO_NEW_PRIVILEGES:-true}"]
     ports:
       # This machine only by default. 0.0.0.0 is every interface: the blockers on your other servers need to reach it.
-      - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-3010}:3000"
+      - ${APP_PORT:-3010}:3000
     # APP_PASSWORD and the CONFIG_INSTANCES_… lines reach the app through env_file below.
-    environment:
-      TZ: ${TZ:-Etc/UTC}
-      # Encrypts saved secrets. Keep it outside the data volume.
-      # Empty: a random key is made on first start and kept in the data volume (less safe).
-      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
-      TRUST_PROXY: ${TRUST_PROXY:-false}
-      # The engine below. It makes its own login for NotToday; PROTECTION_DISABLE=true is the way back in.
-      PROTECTION: crowdsec
-      BLOCKING_DISABLE: ${BLOCKING_DISABLE:-false}
-      # Ways back in, see the wiki's Signing in page. The other settings reach the app through env_file.
-      EMERGENCY_LOGIN: ${EMERGENCY_LOGIN:-false}
-      AUTH_DISABLE: ${AUTH_DISABLE:-false}
-      TURNSTILE_DISABLE: ${TURNSTILE_DISABLE:-false}
-      TUNNEL_DISABLE: ${TUNNEL_DISABLE:-false}
-      PROTECTION_DISABLE: ${PROTECTION_DISABLE:-false}
     env_file:
       - path: .env
         required: false
@@ -37,6 +22,14 @@ services:
       - data:/data
       - backups:/backups
       - protection:/protection
+    labels:
+      - autoheal=true
+      - dfgeneric.enable=${CFTUNNEL:-true}
+      - dfgeneric.0.hostname=${CFSUBDOMAIN}${CFDOMAIN}
+      - dfgeneric.0.service=http://${HOSTNAME:-localhost}:${PORT:-8090}
+      - dfgeneric.0.access.policy=${CFPOLICY:-default_tld}
+      - dfgeneric.0.zonename=${CFDOMAIN}
+      - dfgeneric.0.path=${CFURLPATH:-}
 
   # Ready to use: it bans who attacks NotToday, and its bans are shared like those of your other engines.
   crowdsec:
