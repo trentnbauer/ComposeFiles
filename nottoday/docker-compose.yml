@@ -2,7 +2,7 @@
 services:
   app:
     # A published release by default. Set APP_IMAGE in .env to pin a version, or to app:local to run `docker compose up --build`.
-    image: ghcr.io/trentnbauer/nottoday:0.1.0@sha256:3a2602ae48bad41c71a978ff4dd800805940c960798fe126e890d5ca90e6a245
+    image: ghcr.io/trentnbauer/nottoday:0.2.0@sha256:1d512e2c629a7d558e3e06dab26ba02cba5346953dfd1119a769dde6ff3a2380
     restart: unless-stopped
     stop_grace_period: 15s
     read_only: true
