@@ -5,7 +5,7 @@ services:
       replicas: 1
     env_file:
       - .env
-    image: willfarrell/autoheal@sha256:c84a9a5abeb40e6f504614990f10becd4e9cace69f3219d2aedb86445de3a6b0
+    image: willfarrell/autoheal@sha256:e580a5fa80558f2e77434acd738f61007669342824d16c10f96896aedff79607
     network_mode: none
     restart: always
     volumes:
