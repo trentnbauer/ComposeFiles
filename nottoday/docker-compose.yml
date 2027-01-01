@@ -22,12 +22,6 @@ services:
       - protection:/protection
     labels:
       - autoheal=true
-      - dfgeneric.enable=${CFTUNNEL:-true}
-      - dfgeneric.0.hostname=${CFSUBDOMAIN}${CFDOMAIN}
-      - dfgeneric.0.service=http://${HOSTNAME:-localhost}:${PORT:-8090}
-      - dfgeneric.0.access.policy=${CFPOLICY:-default_tld}
-      - dfgeneric.0.zonename=${CFDOMAIN}
-      - dfgeneric.0.path=${CFURLPATH:-}
 
   # Ready to use: it bans who attacks NotToday, and its bans are shared like those of your other engines.
   crowdsec:
@@ -52,6 +46,8 @@ services:
       timeout: 5s
       start_period: 60s
       retries: 3
+    labels:
+      - autoheal=true
 
 volumes:
   data:
